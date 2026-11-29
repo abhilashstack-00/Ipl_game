@@ -39,6 +39,8 @@ Severity: **Critical** = breaks game integrity for any player. **High** = cross-
 | 20 | all game routes | request bodies | Extra fields (`userId`, `role`, `credits`, …) | **Defense in depth.** None were used, but nothing stopped future code from reading them. | Per-route `allowFields([...])` returns 400 for unexpected fields. |
 | 21 | `routes/game.js` | `GET /leaderboard` | n/a | **Low (privacy).** Any logged-in player could list every account on the site with their stats, including admin accounts. The frontend fetched it but never showed it. Found during the 21 Nov 2026 redesign. | Route and page removed; the harness checks it returns 404. |
 | 22 | `frontend/.../AuthContext.jsx` | startup `/auth/me` | n/a | **Availability.** Any error, including a Render cold-start timeout, deleted the saved login. | Only a 401 logs the user out; `ServerGate` waits for `/api/health` first. |
+| 23 | `routes/auth.js` | `POST /login`, `POST /register` | Unlimited attempts | **Medium.** Passwords could be guessed at full speed, and accounts created in bulk. | In-memory limits per IP+username and per IP; only failed logins and created accounts count. Requests are counted before the password check, so parallel bursts can't slip through. See assumption 6. |
+| 24 | `services/liveScores.js` | live feed refresh | Page loads | **Availability.** Every refresh made 3 CricAPI calls with a 15 s cache, and failures retried on every request. A few players on the Fixtures page could use up the free 100-calls-a-day quota by mid-morning, after which no results came in. A quota error (HTTP 200, `status: "failure"`) was read as "no matches". | Call budget: 20 min refresh during match hours, 6 h otherwise, hard daily cap, series ID cached for a day, one shared refresh for concurrent requests, 15 min back-off after an error, quota errors kept as errors with the last good data still served. Unit tested in `backend/test/liveScores.test.js`. |
 
 ### Database consistency
 All multi-step writes now run inside `db.transaction()`: session create/join/leave, home-team selection, bidding and bid-war resolution, auction round resolution (`syncAuctionState`), finalize, match choice, result application, auto-apply, and seeding.
@@ -64,7 +66,11 @@ Socket events are emitted only after the transaction function returns. Two uniqu
    - CricAPI is trusted over TLS. If its feed is wrong, wrong points are awarded.
 4. **Tokens in `localStorage`.** Any XSS would expose JWTs. No `dangerouslySetInnerHTML`, `innerHTML`, or `eval` sinks were found in `frontend/src`, and React escapes text. Third-party scripts (Google Fonts CSS) were not audited.
 5. **No token revocation.** JWTs live 7 days. Deleting a user invalidates their tokens immediately (the DB is checked), and role changes apply immediately, but a stolen token for an existing user stays valid until it expires.
-6. **No rate limiting.** Login brute-force and mass registration are not throttled. Adding a limiter means a dependency (`express-rate-limit`) or custom code; it was left out per the "no unnecessary dependencies" rule.
+6. **Rate limits are in memory and per IP** (added 29 Nov 2026, `middleware/rateLimit.js`, no new dependency). Failed logins: 10 per 15 min per IP+username and 50 per 15 min per IP; new accounts: 20 per hour per IP. Assumptions:
+   - One server process. A restart clears the counts, and several instances would each keep their own.
+   - `req.ip` is the real client. That depends on `trust proxy` matching Render's proxy hops (default 1 when `RENDER=true`, override with `TRUST_PROXY_HOPS`). If it's too low, all players share one IP and one limit. If it's too high, a client can fake `X-Forwarded-For` and dodge the limit. The Admin page shows the IP the server sees, so it can be checked after a deploy.
+   - Players behind one shared IP (a college hostel, mobile carrier NAT) share the per-IP limits. That's why those limits are generous and only failures count.
+   - A distributed attacker with many IPs is slowed, not stopped. Strong passwords remain the real defence. Usernames can't be locked out from another IP.
 7. **HTTPS** is assumed to be terminated by the host (Render / GitHub Pages).
 8. **Match-choice lock uses UTC dates.** The schedule has no kickoff times, so sides lock at 00:00 UTC on match day. That is safe for IPL evening fixtures but coarse.
 9. **Game-design behavior left unchanged** (not security bugs, noted for the backlog):
@@ -95,6 +101,10 @@ Automated in `security-tests/attack.js` (results from the final run):
 | Concurrent writes | 25 parallel `process-match` + 2 auto-apply GETs | 1 result row; user points = ledger points |
 | Fake Socket.IO updates | Client emits `match-processed`, `state-update`, `team-bought` | nothing relayed |
 | Admin path (functional) | Admin sets result; overwrite attempt; result applied to session | 200 / 409 / applied |
+| Password guessing | 11th wrong password for one account; correct password during lockout; faked `X-Forwarded-For` | 429 / 429 / 429 |
+| Password spraying | Wrong passwords across many usernames from one IP | 429 within 50 failures |
+| Mass registration | Registering past 20 accounts in an hour from one IP | 429 |
+| Rate limit side effects (functional) | Other accounts log in 12 times in a row during a lockout | 200 ×12 |
 | Normal play (functional) | Join, home teams, bid | all 200 |
 
 Manual checks worth doing after deploy:

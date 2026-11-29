@@ -14,12 +14,13 @@ function record(name, secure, detail) {
   console.log(`${secure ? 'SECURE    ' : 'VULNERABLE'} | ${name} | ${detail}`);
 }
 
-async function call(method, path, token, body) {
+async function call(method, path, token, body, extraHeaders = {}) {
   const res = await fetch(`${BASE}/api${path}`, {
     method,
     headers: {
       'Content-Type': 'application/json',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...extraHeaders,
     },
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -285,6 +286,41 @@ async function register(name) {
       record('Different-case lookalike of an ADMIN_USERNAMES name', r.status === 403, `HTTP ${r.status} ${r.data?.error || ''}`);
     }
   }
+
+  // --- Rate limits (run last: they lock this IP out of logins for 15 minutes) ---
+  const lim = await register(`lim_${tag}`);
+  const login = (username, password, headers) => call('POST', '/auth/login', null, { username, password }, headers);
+  let wrongTries = 0;
+  for (let i = 0; i < 15; i++) {
+    r = await login(lim.user.username, 'wrong-password');
+    if (r.status === 429) break;
+    wrongTries++;
+  }
+  record('Password guessing on one account is rate limited', r.status === 429 && wrongTries <= 10,
+    `blocked after ${wrongTries} wrong passwords: HTTP ${r.status} ${r.data?.error || ''}`);
+  r = await login(lim.user.username, 'password123');
+  record('Correct password during a lockout still waits (no guessing oracle)', r.status === 429, `HTTP ${r.status}`);
+  r = await login(lim.user.username, 'password123', { 'X-Forwarded-For': '203.0.113.7' });
+  record('Faked X-Forwarded-For does not reset the limit', r.status === 429, `HTTP ${r.status}`);
+  let okLogins = 0;
+  for (let i = 0; i < 12; i++) if ((await login(A.user.username, 'password123')).status === 200) okLogins++;
+  record('[functional] Other accounts log in normally; successful logins never count', okLogins === 12, `${okLogins}/12 logins OK`);
+
+  let newAccounts = 0;
+  for (let i = 0; i < 25; i++) {
+    r = await call('POST', '/auth/register', null, { username: `reg${i}_${tag}`, password: 'password123' });
+    if (r.status !== 200) break;
+    newAccounts++;
+  }
+  record('Mass sign-up from one IP is rate limited', r.status === 429, `${newAccounts} more accounts, then HTTP ${r.status} ${r.data?.error || ''}`);
+
+  let sprayTries = 0;
+  for (let i = 0; i < 60; i++) {
+    r = await login(`nobody${i}_${tag}`, 'wrong-password');
+    if (r.status === 429) break;
+    sprayTries++;
+  }
+  record('Guessing across many usernames from one IP is rate limited', r.status === 429, `blocked after ${sprayTries} more failures: HTTP ${r.status}`);
 
   // Outsider room membership, evaluated last so it covers every broadcast above.
   record('Outsider receives events from a room it is not in', outsiderEvents.length === 0,

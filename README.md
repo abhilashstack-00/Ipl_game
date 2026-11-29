@@ -45,7 +45,7 @@ The site has a light theme ("scorebook") and a dark theme ("floodlight"); switch
 - **Dashboard:** score, next contest, your record and squad, recent results.
 - **Fixtures:** every match, filtered by contests, your teams or all; upcoming, waiting for a result, and played.
 - **Head-to-head:** you against your opponent, both squads and every contest so far.
-- **Admin** (admins only): enter an official result when the live feed has none.
+- **Admin** (admins only): enter an official result when the live feed has none, and check the live feed's daily call count and the IP address the server sees for you.
 
 ---
 
@@ -110,6 +110,8 @@ The backend runs on Render and the site on GitHub Pages. Always deploy both toge
 | `ADMIN_USERNAMES` | Your admin username |
 | `ALLOW_TEST_HELPER` | `false`, or leave it out |
 | `LIVE_MATCH_PROVIDER`, `CRICAPI_KEY` | `cricapi` and your key, for live results |
+| `CRICAPI_DAILY_LIMIT`, `LIVE_ACTIVE_REFRESH_MIN`, `LIVE_IDLE_REFRESH_HOURS` | Optional. The defaults (90 calls a day, every 20 min on match days, every 6 h otherwise) fit CricAPI's free 100 calls a day |
+| `TRUST_PROXY_HOPS` | Optional. Leave it out on Render. Login rate limits need each player's real IP; check the Admin page's "Server checks" after deploying |
 
 ### Site (GitHub Pages)
 
@@ -133,7 +135,13 @@ Then replace the root `index.html` and `assets/` with `frontend/dist/index.html`
 
 ## Testing
 
-`security-tests/attack.js` runs about 39 attack and functional checks against a local server and prints `SECURE` or `VULNERABLE` for each. Run it after any backend change. See [`security-tests/README.md`](security-tests/README.md) for the exact commands. It needs a throwaway database and test-only settings, so never run it against the live server.
+`security-tests/attack.js` runs about 45 attack and functional checks against a local server and prints `SECURE` or `VULNERABLE` for each. Run it after any backend change. See [`security-tests/README.md`](security-tests/README.md) for the exact commands. It needs a throwaway database and test-only settings, so never run it against the live server.
+
+Unit tests use Node's built-in test runner and need no server:
+
+```bash
+cd backend && npm test
+```
 
 ---
 
@@ -158,11 +166,13 @@ backend/
     db/database.js          schema and migrations
     db/iplData.js           teams and the built-in schedule
     middleware/auth.js      JWT checks, admin check
+    middleware/rateLimit.js login and sign-up rate limits
     routes/auth.js          /api/auth/*
     routes/game.js          /api/game/* (auction, matches, results, admin)
     services/liveScores.js  CricAPI client
     services/adminBootstrap.js  ADMIN_USERNAMES
     server.js               Express, CORS, Socket.IO
+  test/                     unit tests (node:test), run with npm test
 frontend/
   src/
     components/             Header, UI kit, match rows, auth layout, server wake-up screen

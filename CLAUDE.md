@@ -27,7 +27,8 @@ Vite proxies `/api` and `/socket.io` to `localhost:3002`.
 - `backend/src/routes/game.js`: all game logic and routes. Top of file holds helpers: `allowFields`, `requireSessionMember`, `broadcast`, `getTrustedSchedule`, validators.
 - `backend/src/middleware/auth.js`: `authMiddleware`, `requireAdmin`, `verifyTokenAndLoadUser`
 - `backend/src/server.js`: CORS allowlist, Socket.IO auth middleware, `join-session` only
-- `backend/src/services/liveScores.js`: CricAPI client, the trusted result source
+- `backend/src/services/liveScores.js`: CricAPI client, the trusted result source. Refreshes on a call budget (free plan: 100 calls/day): every 20 min while a match is due today (09:00-20:00 UTC), every 6 h otherwise, hard cap `CRICAPI_DAILY_LIMIT` (90) per UTC day, series ID cached a day, concurrent requests share one refresh, 15 min back-off after an error.
+- `backend/src/middleware/rateLimit.js`: in-memory rate limiter used by `routes/auth.js`. Failed logins: 10 per 15 min per IP+username, 50 per 15 min per IP. Registrations: 20 accounts per hour per IP. Keyed on `req.ip`, so `trust proxy` in `server.js` must match the proxy hops (1 on Render via `RENDER=true`, override with `TRUST_PROXY_HOPS`). The Admin page's "Server checks" shows the IP the server sees.
 - `backend/src/services/adminBootstrap.js`: `ADMIN_USERNAMES` env var, applied at startup and at registration
 - `backend/src/db/database.js`: schema and in-place migrations (`ALTER TABLE` guarded by `PRAGMA table_info`)
 - `backend/src/db/iplData.js`: teams and the static IPL 2026 schedule
@@ -50,30 +51,30 @@ These were added after an audit. Several were exploitable before. Keep them true
 7. `ALLOW_TEST_HELPER` must stay false in production.
 
 ## Testing
-`security-tests/attack.js` runs about 39 attack and functional checks against a local server. See `security-tests/README.md`. Run it after any backend change; every line should say `SECURE`.
+`security-tests/attack.js` runs about 45 attack and functional checks against a local server. See `security-tests/README.md`. Run it after any backend change; every line should say `SECURE`. The rate-limit checks run last because they lock the test IP out of logins.
+Unit tests use Node's built-in `node:test` (no extra dependency): `cd backend && npm test` runs `backend/test/*.test.js`. They fake `fetch` and the clock, so they need no server or network.
 Use a throwaway database: `rm -rf backend/data` first, and start the server with `PORT=3101 ALLOW_TEST_HELPER=true TEST_ROUND_SECONDS=2`. Pass the same `ADMIN_USERNAMES` to the server and the harness to include the admin-bootstrap checks. `TEST_ROUND_SECONDS` (1-20) shortens auction rounds and is ignored unless `ALLOW_TEST_HELPER=true`.
 
 ## Auction rules (server-side, `routes/game.js`)
 - Each player picks one free home team, then the other teams are auctioned once each, in `IPL_TEAMS` order, 20 s per round. Highest valid bid wins; a team with no bids is skipped.
 - `concludeAuctionIfSquadFull`: as soon as one player has 5 teams, every unsold team (including skipped ones) goes to the other player at base price, credits floored at 0, marked `team_ownerships.auto_assigned = 1`, and the auction is `completed`. 10 teams minus 5 always equals the other player's open slots.
-No unit test framework yet. Adding one (e.g. `node:test` + supertest) is welcome.
 
 ## Deploy
-- **Backend (Render):** root `backend`, build `npm install`, start `npm start`. Env: `JWT_SECRET`, `FRONTEND_URLS` (origins only, e.g. `https://abhilashstack-00.github.io`), `ADMIN_USERNAMES` (the owner's username; free tier has no shell for `setup.js`), optional `LIVE_MATCH_PROVIDER=cricapi` + `CRICAPI_KEY`.
+- **Backend (Render):** root `backend`, build `npm install`, start `npm start`. Env: `JWT_SECRET`, `FRONTEND_URLS` (origins only, e.g. `https://abhilashstack-00.github.io`), `ADMIN_USERNAMES` (the owner's username; free tier has no shell for `setup.js`), optional `LIVE_MATCH_PROVIDER=cricapi` + `CRICAPI_KEY`. Optional tuning (defaults fit the free tier): `CRICAPI_DAILY_LIMIT`, `LIVE_ACTIVE_REFRESH_MIN`, `LIVE_IDLE_REFRESH_HOURS`, `TRUST_PROXY_HOPS`. `LIVE_CACHE_MS` is no longer used.
 - **Frontend:** `frontend/.env.production` needs `VITE_API_URL` and `VITE_SOCKET_URL` set to the Render URL. GitHub Pages currently serves the **built** `index.html` + `assets/` from the repo root on `main`. After a frontend change, rebuild and replace the root `assets/` and `index.html`, or move to a GitHub Actions deploy.
 - Deploy backend and frontend together. The old frontend sends winners, which the new backend rejects.
 
-## Status (as of 21 Nov 2026)
+## Status (as of 29 Nov 2026)
 - The security upgrade is **live** (pushed 21 Nov 2026; history was rewritten that day to drop AI co-author lines, so older hashes no longer exist). Render runs it with `JWT_SECRET`, `ADMIN_USERNAMES`, `FRONTEND_URLS` and `ALLOW_TEST_HELPER=false`; GitHub Pages serves the rebuilt frontend.
 - The admin page (`#/admin`) was added afterwards. The owner registers their admin account after every Render restart (the DB is wiped).
 - Redesign (21 Nov 2026): light and dark themes, new layout for every page, "pick your side" UI, server wake-up screen. Removed: the global leaderboard page and `GET /api/game/leaderboard` (it listed every account), the old Squads page (merged into Head-to-head), admin buttons and "Apply result" on the fixtures page.
 - The static schedule in `iplData.js` only covers 30 matches up to 20 Apr 2026; later fixtures come only from the live feed.
-- Next steps, in order:
-  1. **Stop data loss:** Render's free-tier disk is ephemeral, so the SQLite file (accounts, games, admin roles) is wiped on restart or redeploy. Move to a hosted DB. Turso/libSQL is closest to SQLite; Supabase or Neon are Postgres options.
-  2. **Gameplay fixes:** points/wins live on `users` globally instead of per session (the frontend now shows per-game scores, but the backend still adds to `users`). The home-team "bidding war" path is unreachable: the first pick is assigned immediately. Either player leaving ends the session for both.
-  3. **UX:** an accessibility pass with a screen reader (labels and focus are in place; not tested with real assistive tech).
-  4. Rate limiting on login and register.
-  5. `npm audit` lists advisories in backend dependencies (express/body-parser, qs, socket.io/ws). Most are fixed by a non-breaking `npm audit fix`; rerun the security tests after.
+- Build plan (agreed 29 Nov 2026, ordered for a resume-ready demo, then the 2027 season):
+  1. **Quick fixes (done 29 Nov 2026):** login/register rate limits, live feed call budget, `npm audit fix` + express 4.22.3. Remaining advisories are moderate and unused at runtime: minimatch (nodemon, dev only) and uuid (the bug is in v3/v5/v6 with a buffer; we only call v4).
+  2. **Play the computer + head-to-head fixes:** a bot opponent (hidden `role = 'bot'` user per game, cannot log in, bids decided server-side when a round opens; Easy/Normal/Hard), rounds end once every player has bid, per-game points on `session_players` instead of `users`, a second pass for unsold teams, leaving ends the game only for the leaver, remove the unreachable home-team "bidding war" (tell the owner before deleting).
+  3. **Turso:** Render's free disk is wiped on restart, so accounts and games are lost. Use `libsql` (better-sqlite3-compatible) with an embedded replica when `TURSO_DATABASE_URL`/`TURSO_AUTH_TOKEN` are set; local dev keeps the plain file. Check `db.transaction()` behaviour first. Add a `season` column.
+  4. Season picks + global rank (4 teams, 60-credit budget, captain, opt-in display names), 5. reviewer polish (CI, README screenshots, demo account), 6. matchday predictions, 7. friend leagues, 8. player auction.
+- Also open: an accessibility pass with a screen reader (labels and focus are in place; not tested with real assistive tech).
 
 ## Conventions
 - Commits and PRs carry no AI attribution (no `Co-Authored-By: Claude` or session links). The owner is the only author.

@@ -44,6 +44,14 @@ const io = new Server(server, {
   cors: corsOptions,
 });
 
+// Rate limits are per client IP. Behind a proxy (Render), req.socket is the proxy, so Express
+// must read the client IP from X-Forwarded-For. Trust exactly as many proxy hops as there are:
+// too few and every player shares one IP (and one limit); too many and a client can fake its IP.
+// Render sets RENDER=true; elsewhere no proxy is assumed. TRUST_PROXY_HOPS overrides both.
+const hopsRaw = (process.env.TRUST_PROXY_HOPS || '').trim();
+const trustProxyHops = /^\d+$/.test(hopsRaw) ? Number(hopsRaw) : (process.env.RENDER === 'true' ? 1 : 0);
+app.set('trust proxy', trustProxyHops);
+
 // Middleware
 app.use(cors(corsOptions));
 app.use(express.json());

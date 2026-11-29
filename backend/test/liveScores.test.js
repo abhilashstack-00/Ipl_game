@@ -1,0 +1,123 @@
+// Unit tests for the CricAPI call budget. No network: fetch is replaced with a fake.
+// Run with `npm test` in backend/.
+const { test, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+
+process.env.LIVE_MATCH_PROVIDER = 'cricapi';
+process.env.CRICAPI_KEY = 'test-key';
+process.env.CRICAPI_DAILY_LIMIT = '7';
+
+const { getEffectiveSchedule, getLiveDiagnostics, _testing } = require('../src/services/liveScores');
+
+const MIN = 60 * 1000;
+const HOUR = 60 * MIN;
+
+let now;
+let calls;
+let finished; // whether the fake feed reports LSG v DC (2026-04-01) as finished
+let fail;     // make every call answer like an exhausted key
+
+function json(body) {
+  return { ok: true, json: async () => body };
+}
+
+global.fetch = async (url) => {
+  const endpoint = new URL(url).pathname.split('/').pop();
+  calls.push(endpoint);
+  if (fail) return json({ status: 'failure', reason: 'hits limit reached' });
+  if (endpoint === 'currentMatches') return json({ status: 'success', data: [] });
+  if (endpoint === 'series') return json({ status: 'success', data: [{ id: 's1', name: 'Indian Premier League 2026' }] });
+  if (endpoint === 'series_info') {
+    const matchList = finished ? [{
+      id: 'x1',
+      name: 'Lucknow Super Giants vs Delhi Capitals, 5th Match, Indian Premier League 2026',
+      teams: ['Lucknow Super Giants', 'Delhi Capitals'],
+      dateTimeGMT: '2026-04-01T14:00:00',
+      matchEnded: true,
+      status: 'Delhi Capitals won by 5 wkts',
+    }] : [];
+    return json({ status: 'success', data: { matchList } });
+  }
+  throw new Error(`unexpected endpoint ${endpoint}`);
+};
+
+beforeEach(() => {
+  _testing.reset();
+  _testing.setClock(() => now);
+  calls = [];
+  finished = false;
+  fail = false;
+});
+
+test('requests arriving together share one refresh', async () => {
+  now = Date.parse('2026-05-10T03:00:00Z'); // no static match that day
+  await Promise.all([1, 2, 3, 4, 5].map(() => getEffectiveSchedule()));
+  assert.deepEqual(calls, ['currentMatches', 'series', 'series_info']);
+});
+
+test('outside match hours it refreshes every 6 hours and reuses the series ID', async () => {
+  now = Date.parse('2026-05-10T03:00:00Z');
+  await getEffectiveSchedule();
+  assert.equal(calls.length, 3);
+
+  now += 5 * HOUR;
+  await getEffectiveSchedule();
+  assert.equal(calls.length, 3, 'no refresh before 6 hours');
+  assert.equal(getLiveDiagnostics().mode, 'idle');
+
+  now += 1 * HOUR;
+  await getEffectiveSchedule();
+  assert.deepEqual(calls.slice(3), ['currentMatches', 'series_info'], 'series ID is cached');
+});
+
+test('during a match day it refreshes every 20 minutes until the result is in', async () => {
+  now = Date.parse('2026-04-01T12:00:00Z'); // LSG v DC, no result in the static schedule
+  await getEffectiveSchedule();
+  assert.equal(getLiveDiagnostics().mode, 'match-window');
+  assert.equal(calls.length, 3);
+
+  now += 10 * MIN;
+  await getEffectiveSchedule();
+  assert.equal(calls.length, 3, 'no refresh before 20 minutes');
+
+  finished = true;
+  now += 10 * MIN;
+  const schedule = await getEffectiveSchedule();
+  assert.equal(calls.length, 5);
+  const m05 = schedule.find((m) => m.id === 'm05');
+  assert.equal(m05.suggestedResult?.winner, 'dc');
+  assert.equal(getLiveDiagnostics().mode, 'idle', 'result in, so back to the slow rate');
+});
+
+test('never makes more calls than the daily limit, then resets the next UTC day', async () => {
+  now = Date.parse('2026-04-01T09:00:00Z');
+  for (let i = 0; i < 10; i++) {
+    await getEffectiveSchedule();
+    now += 20 * MIN;
+  }
+  assert.equal(calls.length, 7, 'CRICAPI_DAILY_LIMIT=7 in this test');
+  assert.match(getLiveDiagnostics().lastError, /Daily CricAPI budget used/);
+
+  now = Date.parse('2026-04-02T10:00:00Z');
+  await getEffectiveSchedule();
+  assert.equal(calls.length, 10, 'new day, new budget (series ID is over 24 h old, so 3 calls)');
+  assert.equal(getLiveDiagnostics().lastError, null);
+});
+
+test('a refused key backs off for 15 minutes and keeps the last good data', async () => {
+  now = Date.parse('2026-04-01T12:00:00Z');
+  finished = true;
+  await getEffectiveSchedule();
+  assert.equal(getLiveDiagnostics().cachedMatchCount, 1);
+
+  fail = true;
+  now += 6 * HOUR; // idle again (result is in), so a refresh is due
+  await getEffectiveSchedule();
+  const after = calls.length;
+  assert.match(getLiveDiagnostics().lastError, /hits limit reached/);
+  assert.equal(getLiveDiagnostics().cachedMatchCount, 1, 'old results kept');
+
+  now += 10 * MIN;
+  await getEffectiveSchedule();
+  assert.equal(calls.length, after, 'no retry during back-off');
+});

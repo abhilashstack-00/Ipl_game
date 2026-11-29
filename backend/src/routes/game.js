@@ -996,7 +996,8 @@ router.get('/admin/matches', authMiddleware, requireAdmin, async (req, res) => {
       };
     });
 
-    res.json({ today, matches, live: getLiveDiagnostics() });
+    // clientIp lets the admin check that rate limits see real client IPs behind Render's proxy.
+    res.json({ today, matches, live: getLiveDiagnostics(), clientIp: req.ip || null });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Server error' });

@@ -1,7 +1,25 @@
 const { MATCH_SCHEDULE } = require('../db/iplData');
 
-const LIVE_CACHE_MS = Number(process.env.LIVE_CACHE_MS || 15000);
-const CACHE_MS = Number.isFinite(LIVE_CACHE_MS) && LIVE_CACHE_MS > 0 ? LIVE_CACHE_MS : 15000;
+// The free CricAPI plan allows 100 calls a day, so the feed refreshes on a budget:
+// every 20 minutes while a match is due today, every 6 hours otherwise, and never more
+// than CRICAPI_DAILY_LIMIT calls per UTC day. One refresh costs 2 calls (current matches +
+// series info); looking up the IPL series ID costs 1 more, at most once a day.
+function positiveNumber(raw, fallback) {
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+const MINUTE = 60 * 1000;
+const HOUR = 60 * MINUTE;
+const ACTIVE_REFRESH_MS = positiveNumber(process.env.LIVE_ACTIVE_REFRESH_MIN, 20) * MINUTE;
+const IDLE_REFRESH_MS = positiveNumber(process.env.LIVE_IDLE_REFRESH_HOURS, 6) * HOUR;
+const DAILY_CALL_LIMIT = Math.floor(positiveNumber(process.env.CRICAPI_DAILY_LIMIT, 90));
+const SERIES_ID_TTL_MS = 24 * HOUR;
+const ERROR_BACKOFF_MS = 15 * MINUTE;
+// IPL matches are played roughly 10:00-18:30 UTC; outside this window nothing changes.
+const MATCH_WINDOW_UTC_HOURS = [9, 20];
+
+let clock = () => Date.now();
 
 const TEAM_ALIASES = {
   csk: ['csk', 'chennai super kings', 'chennai'],
@@ -23,19 +41,29 @@ const aliasToTeamId = Object.entries(TEAM_ALIASES).reduce((acc, [teamId, aliases
   return acc;
 }, {});
 
-let cache = {
-  ts: 0,
-  matches: [],
-};
+let cache;
+let series;
+let budget;
+let diagnostics;
+let inflight;
 
-let diagnostics = {
-  provider: null,
-  enabled: false,
-  cacheMs: CACHE_MS,
-  lastFetchTs: 0,
-  lastSuccessTs: 0,
-  lastError: null,
-};
+function resetState() {
+  cache = { ts: 0, matches: [] };
+  series = { id: null, ts: 0 };
+  budget = { day: null, calls: 0 };
+  diagnostics = {
+    provider: null,
+    enabled: false,
+    lastFetchTs: 0,
+    lastSuccessTs: 0,
+    lastErrorTs: 0,
+    lastError: null,
+    apiHitsToday: null,
+    apiHitsLimit: null,
+  };
+  inflight = null;
+}
+resetState();
 
 function normalize(value) {
   return String(value || '')
@@ -151,32 +179,54 @@ function parseCricApiMatch(match, sourceTag = 'cricapi') {
   };
 }
 
+function utcDay(ts) {
+  return new Date(ts).toISOString().slice(0, 10);
+}
+
+// Counts every CricAPI request against the daily budget before it is sent.
+async function callCricApi(url) {
+  const today = utcDay(clock());
+  if (budget.day !== today) budget = { day: today, calls: 0 };
+  if (budget.calls >= DAILY_CALL_LIMIT) {
+    throw new Error(`Daily CricAPI budget used (${DAILY_CALL_LIMIT} calls). Live results resume after 00:00 UTC`);
+  }
+  budget.calls += 1;
+
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`CricAPI request failed: ${response.status}`);
+  const payload = await response.json();
+  // CricAPI answers quota and key problems with HTTP 200 and status "failure".
+  if (payload?.status === 'failure') throw new Error(`CricAPI: ${payload.reason || 'request refused'}`);
+  if (Number.isFinite(payload?.info?.hitsToday)) diagnostics.apiHitsToday = payload.info.hitsToday;
+  if (Number.isFinite(payload?.info?.hitsLimit)) diagnostics.apiHitsLimit = payload.info.hitsLimit;
+  return payload;
+}
+
 async function fetchCricApiMatches() {
   const key = process.env.CRICAPI_KEY;
   if (!key) return [];
 
   const seriesFilters = getSeriesFilters();
-
-  async function fetchJson(url) {
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(`CricAPI request failed: ${response.status}`);
-    return response.json();
-  }
+  const fetchJson = callCricApi;
 
   const currentPayload = await fetchJson(`https://api.cricapi.com/v1/currentMatches?apikey=${encodeURIComponent(key)}&offset=0`);
   const currentRows = Array.isArray(currentPayload?.data) ? currentPayload.data : [];
 
-  const seriesPayload = await fetchJson(`https://api.cricapi.com/v1/series?apikey=${encodeURIComponent(key)}&offset=0&search=${encodeURIComponent('Indian Premier League')}`);
-  const seriesRows = Array.isArray(seriesPayload?.data) ? seriesPayload.data : [];
-
-  const targetSeries = seriesRows.find((row) => {
-    const haystack = normalize(`${row?.name || ''} ${row?.series || ''}`);
-    return seriesFilters.some((keyword) => haystack.includes(keyword));
-  });
+  // The IPL series ID only changes once a season, so look it up at most once a day.
+  if (!series.id || clock() - series.ts >= SERIES_ID_TTL_MS) {
+    const seriesPayload = await fetchJson(`https://api.cricapi.com/v1/series?apikey=${encodeURIComponent(key)}&offset=0&search=${encodeURIComponent('Indian Premier League')}`);
+    const seriesRows = Array.isArray(seriesPayload?.data) ? seriesPayload.data : [];
+    const targetSeries = seriesRows.find((row) => {
+      const haystack = normalize(`${row?.name || ''} ${row?.series || ''}`);
+      return seriesFilters.some((keyword) => haystack.includes(keyword));
+    });
+    // Not listed yet (e.g. before the season): look again on the next refresh.
+    series = targetSeries?.id ? { id: targetSeries.id, ts: clock() } : { id: null, ts: 0 };
+  }
 
   let seriesMatches = [];
-  if (targetSeries?.id) {
-    const infoPayload = await fetchJson(`https://api.cricapi.com/v1/series_info?apikey=${encodeURIComponent(key)}&id=${encodeURIComponent(targetSeries.id)}`);
+  if (series.id) {
+    const infoPayload = await fetchJson(`https://api.cricapi.com/v1/series_info?apikey=${encodeURIComponent(key)}&id=${encodeURIComponent(series.id)}`);
     const fromList = Array.isArray(infoPayload?.data?.matchList) ? infoPayload.data.matchList : [];
     const fromMatches = Array.isArray(infoPayload?.data?.matches) ? infoPayload.data.matches : [];
     seriesMatches = [...fromList, ...fromMatches];
@@ -199,6 +249,44 @@ async function fetchCricApiMatches() {
   return Array.from(deduped.values());
 }
 
+// True while a match is due today (UTC) without a result and we're inside match hours.
+function inMatchWindow(now) {
+  const hour = new Date(now).getUTCHours();
+  if (hour < MATCH_WINDOW_UTC_HOURS[0] || hour >= MATCH_WINDOW_UTC_HOURS[1]) return false;
+  const today = utcDay(now);
+  const liveResultFor = (m) => cache.matches.find((l) => l.result && sameFixture(m, l));
+  const staticDue = MATCH_SCHEDULE.some((m) => m.date === today && !m.result && !liveResultFor(m));
+  const liveDue = cache.matches.some((m) => m.date === today && !m.result);
+  return staticDue || liveDue;
+}
+
+function refreshInterval(now) {
+  return inMatchWindow(now) ? ACTIVE_REFRESH_MS : IDLE_REFRESH_MS;
+}
+
+function refreshDue(now) {
+  if (diagnostics.lastErrorTs && now - diagnostics.lastErrorTs < ERROR_BACKOFF_MS) return false;
+  return !cache.ts || now - cache.ts >= refreshInterval(now);
+}
+
+async function refresh(provider) {
+  const now = clock();
+  try {
+    diagnostics.lastFetchTs = now;
+    const matches = provider === 'cricapi' ? await fetchCricApiMatches() : [];
+    cache = { ts: now, matches };
+    diagnostics.lastSuccessTs = now;
+    diagnostics.lastError = null;
+    diagnostics.lastErrorTs = 0;
+  } catch (err) {
+    // Keep serving the last good results and wait before trying again,
+    // so a broken key or an exhausted quota doesn't burn more calls.
+    console.error('[LiveScores] Failed to fetch live matches:', err.message);
+    diagnostics.lastError = err.message;
+    diagnostics.lastErrorTs = now;
+  }
+}
+
 async function getLiveMatches() {
   const provider = (process.env.LIVE_MATCH_PROVIDER || '').trim().toLowerCase();
   diagnostics.provider = provider || null;
@@ -206,32 +294,29 @@ async function getLiveMatches() {
 
   if (!provider) return [];
 
-  const now = Date.now();
-  if (now - cache.ts < CACHE_MS) return cache.matches;
-
-  try {
-    diagnostics.lastFetchTs = now;
-    const matches = provider === 'cricapi' ? await fetchCricApiMatches() : [];
-    cache = { ts: now, matches };
-    diagnostics.lastSuccessTs = now;
-    diagnostics.lastError = null;
-    return matches;
-  } catch (err) {
-    console.error('[LiveScores] Failed to fetch live matches:', err.message);
-    diagnostics.lastError = err.message;
-    return cache.matches;
+  // Many requests can arrive at once (several players open Fixtures); they share one refresh.
+  if (!inflight && refreshDue(clock())) {
+    inflight = refresh(provider).finally(() => { inflight = null; });
   }
+  if (inflight) await inflight;
+  return cache.matches;
 }
 
 function getLiveDiagnostics() {
-  const now = Date.now();
+  const now = clock();
+  const callsToday = budget.day === utcDay(now) ? budget.calls : 0;
   return {
     provider: diagnostics.provider,
     enabled: diagnostics.enabled,
-    cacheMs: diagnostics.cacheMs,
+    mode: inMatchWindow(now) ? 'match-window' : 'idle',
+    refreshEveryMs: refreshInterval(now),
     cacheLastUpdatedTs: cache.ts,
     cacheAgeMs: cache.ts ? Math.max(0, now - cache.ts) : null,
     cachedMatchCount: Array.isArray(cache.matches) ? cache.matches.length : 0,
+    callsToday,
+    dailyCallLimit: DAILY_CALL_LIMIT,
+    apiHitsToday: diagnostics.apiHitsToday,
+    apiHitsLimit: diagnostics.apiHitsLimit,
     lastFetchTs: diagnostics.lastFetchTs || null,
     lastSuccessTs: diagnostics.lastSuccessTs || null,
     lastError: diagnostics.lastError,
@@ -289,4 +374,9 @@ async function getEffectiveSchedule() {
 module.exports = {
   getEffectiveSchedule,
   getLiveDiagnostics,
+  // For unit tests only: reset module state and control the clock.
+  _testing: {
+    reset: resetState,
+    setClock: (fn) => { clock = fn; },
+  },
 };

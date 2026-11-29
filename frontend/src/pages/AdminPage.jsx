@@ -202,6 +202,31 @@ export default function AdminPage() {
               </>
             )}
           </section>
+
+          <section aria-labelledby="server-heading">
+            <SectionHeading id="server-heading">Server checks</SectionHeading>
+            <dl className="card divide-rows text-sm">
+              {data.live?.enabled && (
+                <div className="flex justify-between gap-4 px-4 py-3">
+                  <dt className="text-ink-2">Live feed calls today</dt>
+                  <dd className="score">
+                    {data.live.callsToday} of {data.live.dailyCallLimit}
+                    <span className="text-muted"> · {data.live.mode === 'match-window' ? 'match day, every' : 'quiet, every'} {Math.round(data.live.refreshEveryMs / 60000)} min</span>
+                  </dd>
+                </div>
+              )}
+              <div className="px-4 py-3">
+                <div className="flex justify-between gap-4">
+                  <dt className="text-ink-2">Your address, as the server sees it</dt>
+                  <dd className="score break-all text-right">{data.clientIp || 'unknown'}</dd>
+                </div>
+                <p className="text-xs text-muted mt-1">
+                  Login limits are counted per address. This should match your own public IP (search "what is my IP" to compare).
+                  If it doesn't, every player is sharing one limit: set TRUST_PROXY_HOPS on the server.
+                </p>
+              </div>
+            </dl>
+          </section>
         </div>
       )}
 

@@ -21,4 +21,9 @@ is admin after it registers, and a different-case lookalike is not. The name is 
 With it, four extra checks play a short auction: once one squad is full the rest go to the other player at base
 price (credits never below 0), no more bids are accepted, and the season can start. Without it they are skipped.
 
+The rate-limit checks run last: they lock your IP out of logins on that server for 15 minutes and use up its
+sign-up limit for an hour. Restart the server (with a fresh DB) before running the harness again.
+
 Never run this against production: it needs `ALLOW_TEST_HELPER=true` and promotes a test user to admin.
+
+Unit tests for the backend (no server needed): `cd backend && npm test`.

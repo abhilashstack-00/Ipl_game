@@ -4,8 +4,31 @@ const { v4: uuidv4 } = require('uuid');
 const db = require('../db/database');
 const { signToken } = require('../middleware/auth');
 const { isConfiguredAdmin } = require('../services/adminBootstrap');
+const { createRateLimiter, clientIp } = require('../middleware/rateLimit');
 
 const router = express.Router();
+
+// Rate limits slow down password guessing and mass sign-ups.
+// Only failed logins count, so a player who logs in normally is never held up.
+// The per-account limit is keyed on IP *and* username: someone elsewhere can't lock
+// you out of your account by typing wrong passwords for it.
+const FIFTEEN_MIN = 15 * 60 * 1000;
+const failed = (status) => status !== 200;
+const loginUsername = (req) => (typeof req.body?.username === 'string' ? req.body.username.slice(0, 64).toLowerCase() : '');
+
+const loginPerIp = createRateLimiter({
+  windowMs: FIFTEEN_MIN, max: 50, key: clientIp, countWhen: failed,
+  message: 'Too many failed logins from your network.',
+});
+const loginPerAccount = createRateLimiter({
+  windowMs: FIFTEEN_MIN, max: 10, key: (req) => `${clientIp(req)}|${loginUsername(req)}`, countWhen: failed,
+  message: 'Too many failed logins for this account.',
+});
+// Only accounts actually created count, so typos and taken names don't use up the limit.
+const registerPerIp = createRateLimiter({
+  windowMs: 60 * 60 * 1000, max: 20, key: clientIp, countWhen: (status) => status === 200,
+  message: 'Too many new accounts from your network.',
+});
 
 const USERNAME_RE = /^[A-Za-z0-9_]{3,24}$/;
 const MAX_PASSWORD_BYTES = 72; // bcrypt ignores bytes beyond 72
@@ -16,7 +39,7 @@ function onlyFields(body, allowed) {
 }
 
 // POST /api/auth/register
-router.post('/register', async (req, res) => {
+router.post('/register', registerPerIp, async (req, res) => {
   try {
     if (!onlyFields(req.body, ['username', 'password'])) return res.status(400).json({ error: 'Unexpected fields in request' });
     const { username, password } = req.body;
@@ -47,7 +70,7 @@ router.post('/register', async (req, res) => {
 });
 
 // POST /api/auth/login
-router.post('/login', async (req, res) => {
+router.post('/login', loginPerIp, loginPerAccount, async (req, res) => {
   try {
     if (!onlyFields(req.body, ['username', 'password'])) return res.status(400).json({ error: 'Unexpected fields in request' });
     const { username, password } = req.body;
