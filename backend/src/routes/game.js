@@ -5,6 +5,7 @@ const db = require('../db/database');
 const { authMiddleware, requireAdmin } = require('../middleware/auth');
 const { IPL_TEAMS, MATCH_SCHEDULE } = require('../db/iplData');
 const { getEffectiveSchedule, getLiveDiagnostics } = require('../services/liveScores');
+const computer = require('../services/computerPlayer');
 
 const router = express.Router();
 const MAX_TEAMS = 5;
@@ -49,9 +50,10 @@ function requireSessionMember({ from = 'body', allowedStatuses = null } = {}) {
   return (req, res, next) => {
     const sessionId = from === 'params' ? req.params.sessionId : req.body?.sessionId;
     if (!isUuid(sessionId)) return res.status(400).json({ error: 'Invalid sessionId' });
+    // A player who left a game is no longer a member of it.
     const row = db.prepare(`
       SELECT gs.* FROM session_players sp JOIN game_sessions gs ON gs.id = sp.session_id
-      WHERE sp.session_id = ? AND sp.user_id = ?
+      WHERE sp.session_id = ? AND sp.user_id = ? AND sp.left_at IS NULL
     `).get(sessionId, req.user.id);
     if (!row) return res.status(403).json({ error: 'Not a member of this session' });
     if (allowedStatuses && !allowedStatuses.includes(row.status)) {
@@ -68,8 +70,28 @@ function broadcast(req, sessionId, event, payload) {
   if (io) io.to(`session:${sessionId}`).emit(event, payload);
 }
 
+const COMPUTER_NAME = 'Computer';
+
+// The name players see. The computer's account has a random username; it's shown as "Computer".
 function usernameOf(userId) {
-  return db.prepare('SELECT username FROM users WHERE id = ?').get(userId)?.username || 'A player';
+  const u = db.prepare('SELECT username, role FROM users WHERE id = ?').get(userId);
+  if (!u) return 'A player';
+  return u.role === 'bot' ? COMPUTER_NAME : u.username;
+}
+
+// The computer opponent in this game, if there is one: { userId, difficulty }.
+function sessionComputer(sessionId) {
+  const row = db.prepare(`
+    SELECT sp.user_id, gs.bot_difficulty FROM session_players sp
+    JOIN users u ON u.id = sp.user_id JOIN game_sessions gs ON gs.id = sp.session_id
+    WHERE sp.session_id = ? AND u.role = 'bot'
+  `).get(sessionId);
+  return row ? { userId: row.user_id, difficulty: row.bot_difficulty || 'normal' } : null;
+}
+
+function unownedTeams(sessionId) {
+  const owned = new Set(db.prepare('SELECT team_id FROM team_ownerships WHERE session_id = ?').all(sessionId).map(r => r.team_id));
+  return IPL_TEAMS.filter(t => !owned.has(t.id));
 }
 
 function teamShort(teamId) {
@@ -93,37 +115,82 @@ async function getTrustedSchedule() {
   });
 }
 
-function getPendingBidTeam(sessionId) {
-  const selections = db.prepare('SELECT * FROM home_team_selections WHERE session_id = ?').all(sessionId);
-  if (selections.length < 2) return null;
-  if (selections[0].team_id === selections[1].team_id) {
-    const owned = db.prepare('SELECT * FROM team_ownerships WHERE session_id = ? AND team_id = ?').get(sessionId, selections[0].team_id);
-    if (!owned) return selections[0].team_id;
-  }
-  return null;
-}
-
 function getAuctionState(sessionId) {
   return db.prepare('SELECT * FROM auction_state WHERE session_id = ?').get(sessionId);
 }
 
 function upsertAuctionState(sessionId, data) {
   db.prepare(`
-    INSERT INTO auction_state (session_id, current_team_index, active_team_id, round_ends_at, status, updated_at)
-    VALUES (?, ?, ?, ?, ?, strftime('%s','now'))
+    INSERT INTO auction_state (session_id, current_team_index, active_team_id, round_ends_at, status, pass, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, strftime('%s','now'))
     ON CONFLICT(session_id) DO UPDATE SET
       current_team_index = excluded.current_team_index,
       active_team_id = excluded.active_team_id,
       round_ends_at = excluded.round_ends_at,
       status = excluded.status,
+      pass = excluded.pass,
       updated_at = strftime('%s','now')
   `).run(
     sessionId,
     data.currentTeamIndex ?? 0,
     data.activeTeamId ?? null,
     data.roundEndsAt ?? null,
-    data.status ?? 'pending'
+    data.status ?? 'pending',
+    data.pass ?? 1
   );
+}
+
+function completeAuction(sessionId, pass) {
+  upsertAuctionState(sessionId, { currentTeamIndex: IPL_TEAMS.length, activeTeamId: null, roundEndsAt: null, status: 'completed', pass });
+}
+
+// Puts a team on the block. In a game against the computer, the computer places its sealed bid
+// right away, in the same transaction, so a round can end as soon as the player has decided.
+function openRound(sessionId, { teamId, teamIndex }, pass) {
+  const now = Math.floor(Date.now() / 1000);
+  upsertAuctionState(sessionId, {
+    currentTeamIndex: teamIndex,
+    activeTeamId: teamId,
+    roundEndsAt: now + AUCTION_ROUND_SECONDS,
+    status: 'running',
+    pass,
+  });
+  placeComputerBid(sessionId, teamId, teamIndex, pass);
+}
+
+function placeComputerBid(sessionId, teamId, teamIndex, pass) {
+  const cpu = sessionComputer(sessionId);
+  if (!cpu) return;
+  const team = IPL_TEAMS.find(t => t.id === teamId);
+  const { credits } = db.prepare('SELECT credits FROM session_players WHERE session_id = ? AND user_id = ?').get(sessionId, cpu.userId);
+  // Teams that can still come up: every unsold team in the first pass (skipped ones get a
+  // second chance), only the ones from here on in the second pass.
+  const unsold = unownedTeams(sessionId);
+  const teamsLeft = pass === 1 ? unsold.length : unsold.filter(t => IPL_TEAMS.indexOf(t) >= teamIndex).length;
+  const amount = computer.decideBid({
+    basePrice: team.basePrice,
+    credits,
+    openSlots: MAX_TEAMS - teamCount(sessionId, cpu.userId),
+    teamsLeft,
+    difficulty: cpu.difficulty,
+  });
+  // A pass is stored as a 0 bid: it never wins, but it shows the computer has decided.
+  db.prepare('DELETE FROM bids WHERE session_id = ? AND team_id = ? AND user_id = ?').run(sessionId, teamId, cpu.userId);
+  db.prepare('INSERT INTO bids (id, session_id, team_id, user_id, amount) VALUES (?, ?, ?, ?, ?)').run(uuidv4(), sessionId, teamId, cpu.userId, amount ?? 0);
+}
+
+// The players who can still buy a team in this round.
+function eligibleBidders(sessionId) {
+  return db.prepare('SELECT user_id FROM session_players WHERE session_id = ? AND left_at IS NULL').all(sessionId)
+    .map(r => r.user_id)
+    .filter(id => teamCount(sessionId, id) < MAX_TEAMS);
+}
+
+// True once every player who can bid has bid or passed on the team on the block.
+function everyoneHasDecided(sessionId, teamId) {
+  const decided = new Set(db.prepare('SELECT user_id FROM bids WHERE session_id = ? AND team_id = ?').all(sessionId, teamId).map(r => r.user_id));
+  const bidders = eligibleBidders(sessionId);
+  return bidders.length > 0 && bidders.every(id => decided.has(id));
 }
 
 function getNextAuctionTeam(sessionId, startIndex = 0) {
@@ -148,7 +215,6 @@ function bothPlayersHaveHomeTeams(sessionId) {
 }
 
 function startAuctionIfReady(sessionId) {
-  if (getPendingBidTeam(sessionId)) return;
   if (!bothPlayersHaveHomeTeams(sessionId)) return;
 
   const existing = getAuctionState(sessionId);
@@ -156,22 +222,10 @@ function startAuctionIfReady(sessionId) {
 
   const nextTeam = getNextAuctionTeam(sessionId, existing?.current_team_index ?? 0);
   if (!nextTeam) {
-    upsertAuctionState(sessionId, {
-      currentTeamIndex: IPL_TEAMS.length,
-      activeTeamId: null,
-      roundEndsAt: null,
-      status: 'completed',
-    });
+    completeAuction(sessionId, 1);
     return;
   }
-
-  const now = Math.floor(Date.now() / 1000);
-  upsertAuctionState(sessionId, {
-    currentTeamIndex: nextTeam.teamIndex,
-    activeTeamId: nextTeam.teamId,
-    roundEndsAt: now + AUCTION_ROUND_SECONDS,
-    status: 'running',
-  });
+  openRound(sessionId, nextTeam, 1);
 }
 
 // Once one player has a full squad, there is nothing left to bid for: every unsold team goes to
@@ -201,12 +255,7 @@ function concludeAuctionIfSquadFull(sessionId) {
   }
   db.prepare('UPDATE session_players SET credits = ? WHERE session_id = ? AND user_id = ?').run(credits, sessionId, other.user_id);
   db.prepare('DELETE FROM bids WHERE session_id = ?').run(sessionId);
-  upsertAuctionState(sessionId, {
-    currentTeamIndex: IPL_TEAMS.length,
-    activeTeamId: null,
-    roundEndsAt: null,
-    status: 'completed',
-  });
+  completeAuction(sessionId, getAuctionState(sessionId)?.pass ?? 1);
   return { userId: other.user_id, assigned };
 }
 
@@ -220,7 +269,9 @@ function resolveActiveAuctionRound(sessionId) {
 
   let winnerBid = null;
   if (!teamAlreadyOwned && allBids.length > 0) {
+    // A 0 bid is a pass and never wins.
     const validBids = allBids.filter((bid) => {
+      if (bid.amount < 1) return false;
       const player = db.prepare('SELECT credits FROM session_players WHERE session_id = ? AND user_id = ?').get(sessionId, bid.user_id);
       return player && player.credits >= bid.amount && teamCount(sessionId, bid.user_id) < MAX_TEAMS;
     });
@@ -240,22 +291,18 @@ function resolveActiveAuctionRound(sessionId) {
     return { teamId, winnerUserId: winnerBid?.user_id || null, amount: winnerBid?.amount || null, concluded };
   }
 
+  const pass = state.pass ?? 1;
   const nextTeam = getNextAuctionTeam(sessionId, state.current_team_index + 1);
-  if (!nextTeam) {
-    upsertAuctionState(sessionId, {
-      currentTeamIndex: IPL_TEAMS.length,
-      activeTeamId: null,
-      roundEndsAt: null,
-      status: 'completed',
-    });
+  if (nextTeam) {
+    openRound(sessionId, nextTeam, pass);
   } else {
-    const now = Math.floor(Date.now() / 1000);
-    upsertAuctionState(sessionId, {
-      currentTeamIndex: nextTeam.teamIndex,
-      activeTeamId: nextTeam.teamId,
-      roundEndsAt: now + AUCTION_ROUND_SECONDS,
-      status: 'running',
-    });
+    // End of a pass. Teams nobody bid on get one last-chance pass while both squads have room.
+    const firstUnsold = getNextAuctionTeam(sessionId, 0);
+    if (pass === 1 && firstUnsold && eligibleBidders(sessionId).length >= 2) {
+      openRound(sessionId, firstUnsold, 2);
+    } else {
+      completeAuction(sessionId, pass);
+    }
   }
 
   return {
@@ -267,15 +314,14 @@ function resolveActiveAuctionRound(sessionId) {
 
 // Runs inside a transaction so a round is resolved (credits, ownership, next round) all-or-nothing.
 const syncAuctionState = db.transaction(function syncAuctionStateTx(sessionId) {
-  if (getPendingBidTeam(sessionId)) return;
-
   startAuctionIfReady(sessionId);
 
   let auction = getAuctionState(sessionId);
   let guard = 0;
   const now = Math.floor(Date.now() / 1000);
 
-  while (auction && auction.status === 'running' && auction.round_ends_at && auction.round_ends_at <= now && guard < IPL_TEAMS.length) {
+  // Two passes of up to 10 teams each.
+  while (auction && auction.status === 'running' && auction.round_ends_at && auction.round_ends_at <= now && guard < IPL_TEAMS.length * 2) {
     resolveActiveAuctionRound(sessionId);
     auction = getAuctionState(sessionId);
     guard += 1;
@@ -287,42 +333,55 @@ function getSessionState(sessionId, userId) {
   const session = db.prepare('SELECT * FROM game_sessions WHERE id = ?').get(sessionId);
   if (!session) return null;
 
+  // Scores come from this game only (session_players), never from other games.
   const players = db.prepare(`
-    SELECT u.id, u.username, COALESCE(sp.credits, ?) as credits, u.points, u.wins, u.losses, u.draws, u.matches_played
+    SELECT u.id, u.username, u.role, COALESCE(sp.credits, ?) as credits,
+      sp.points, sp.wins, sp.losses, sp.draws, sp.matches_played, sp.left_at
     FROM session_players sp JOIN users u ON sp.user_id = u.id
     WHERE sp.session_id = ?
+    ORDER BY sp.joined_at ASC
   `).all(STARTING_CREDITS, sessionId);
 
   const ownerships = db.prepare('SELECT * FROM team_ownerships WHERE session_id = ?').all(sessionId);
-  const homeSelections = db.prepare('SELECT * FROM home_team_selections WHERE session_id = ?').all(sessionId);
   const processedMatches = db.prepare('SELECT match_id FROM match_results WHERE session_id = ?').all(sessionId).map(r => r.match_id);
 
-  const playersWithTeams = players.map(p => ({
-    ...(() => {
-      const playerTeams = ownerships.filter(o => o.user_id === p.id).map(o => ({ teamId: o.team_id, pricePaid: o.price_paid, isHome: !!o.is_home_team, autoAssigned: !!o.auto_assigned }));
-      const ownedHomeTeam = playerTeams.find(t => t.isHome)?.teamId || null;
-      return {
-        teams: playerTeams,
-        homeTeam: ownedHomeTeam || homeSelections.find(h => h.user_id === p.id)?.team_id || null,
-      };
-    })(),
-    ...p,
-  }));
+  const playersWithTeams = players.map(({ role, left_at: leftAt, ...p }) => {
+    const teams = ownerships.filter(o => o.user_id === p.id).map(o => ({ teamId: o.team_id, pricePaid: o.price_paid, isHome: !!o.is_home_team, autoAssigned: !!o.auto_assigned }));
+    return {
+      ...p,
+      username: role === 'bot' ? COMPUTER_NAME : p.username,
+      isComputer: role === 'bot',
+      left: !!leftAt,
+      teams,
+      homeTeam: teams.find(t => t.isHome)?.teamId || null,
+    };
+  });
 
-  const pendingBidTeam = getPendingBidTeam(sessionId);
   const auction = getAuctionState(sessionId);
+  // Only the asking player's own decision is included: bids stay sealed.
+  const myBid = auction?.active_team_id && userId
+    ? db.prepare('SELECT amount FROM bids WHERE session_id = ? AND team_id = ? AND user_id = ?').get(sessionId, auction.active_team_id, userId)
+    : null;
 
   return {
-    session: { id: session.id, status: session.status, inviteCode: session.invite_code },
+    session: {
+      id: session.id,
+      status: session.status,
+      inviteCode: session.invite_code,
+      vsComputer: !!session.bot_difficulty,
+      difficulty: session.bot_difficulty || null,
+    },
     players: playersWithTeams,
     processedMatchIds: processedMatches,
-    pendingBid: pendingBidTeam,
     auction: auction ? {
       status: auction.status,
       activeTeamId: auction.active_team_id,
       roundEndsAt: auction.round_ends_at,
       roundSeconds: AUCTION_ROUND_SECONDS,
       currentTeamIndex: auction.current_team_index,
+      pass: auction.pass ?? 1,
+      // null: not decided yet. 0: passed. Otherwise the amount you bid.
+      myBid: myBid ? myBid.amount : null,
     } : null,
   };
 }
@@ -394,13 +453,13 @@ const applyMatchResultToSession = db.transaction(function applyMatchResultTx({ s
     if (isDraw) {
       pointsW = 1;
       pointsL = 1;
-      db.prepare('UPDATE users SET points = points + 1, draws = draws + 1, matches_played = matches_played + 1 WHERE id = ?').run(chosenUserId);
-      db.prepare('UPDATE users SET points = points + 1, draws = draws + 1, matches_played = matches_played + 1 WHERE id = ?').run(opponentUserId);
+      db.prepare('UPDATE session_players SET points = points + 1, draws = draws + 1, matches_played = matches_played + 1 WHERE session_id = ? AND user_id = ?').run(sessionId, chosenUserId);
+      db.prepare('UPDATE session_players SET points = points + 1, draws = draws + 1, matches_played = matches_played + 1 WHERE session_id = ? AND user_id = ?').run(sessionId, opponentUserId);
     } else {
       pointsW = 2;
       pointsL = 0;
-      db.prepare('UPDATE users SET points = points + 2, wins = wins + 1, matches_played = matches_played + 1 WHERE id = ?').run(actualWinnerUserId);
-      db.prepare('UPDATE users SET losses = losses + 1, matches_played = matches_played + 1 WHERE id = ?').run(actualLoserUserId);
+      db.prepare('UPDATE session_players SET points = points + 2, wins = wins + 1, matches_played = matches_played + 1 WHERE session_id = ? AND user_id = ?').run(sessionId, actualWinnerUserId);
+      db.prepare('UPDATE session_players SET losses = losses + 1, matches_played = matches_played + 1 WHERE session_id = ? AND user_id = ?').run(sessionId, actualLoserUserId);
     }
   } else if (isDraw) {
     pointsW = 1;
@@ -409,8 +468,8 @@ const applyMatchResultToSession = db.transaction(function applyMatchResultTx({ s
     loserId = t2Owner.userId;
     winnerTeam = match.team1;
     loserTeam = match.team2;
-    db.prepare('UPDATE users SET points = points + 1, draws = draws + 1, matches_played = matches_played + 1 WHERE id = ?').run(t1Owner.userId);
-    db.prepare('UPDATE users SET points = points + 1, draws = draws + 1, matches_played = matches_played + 1 WHERE id = ?').run(t2Owner.userId);
+    db.prepare('UPDATE session_players SET points = points + 1, draws = draws + 1, matches_played = matches_played + 1 WHERE session_id = ? AND user_id = ?').run(sessionId, t1Owner.userId);
+    db.prepare('UPDATE session_players SET points = points + 1, draws = draws + 1, matches_played = matches_played + 1 WHERE session_id = ? AND user_id = ?').run(sessionId, t2Owner.userId);
   } else {
     const loserTeamId = winnerTeamId === match.team1 ? match.team2 : match.team1;
     winnerId = allOwnedTeams.find(o => o.teamId === winnerTeamId)?.userId;
@@ -419,8 +478,8 @@ const applyMatchResultToSession = db.transaction(function applyMatchResultTx({ s
     loserTeam = loserTeamId;
     pointsW = 2;
     pointsL = 0;
-    db.prepare('UPDATE users SET points = points + 2, wins = wins + 1, matches_played = matches_played + 1 WHERE id = ?').run(winnerId);
-    db.prepare('UPDATE users SET losses = losses + 1, matches_played = matches_played + 1 WHERE id = ?').run(loserId);
+    db.prepare('UPDATE session_players SET points = points + 2, wins = wins + 1, matches_played = matches_played + 1 WHERE session_id = ? AND user_id = ?').run(sessionId, winnerId);
+    db.prepare('UPDATE session_players SET losses = losses + 1, matches_played = matches_played + 1 WHERE session_id = ? AND user_id = ?').run(sessionId, loserId);
   }
 
   db.prepare(`
@@ -438,6 +497,43 @@ function extractOutcome(match) {
   if (source.winner) return { winnerTeamId: source.winner, isDraw: false };
   return null;
 }
+
+// When one player owns both teams in a match, that player picks the side they play.
+// The computer, and a player who has left the game, can't pick, so it's done for them:
+// the stronger team (the computer on Easy picks at random). It never looks at the result.
+const fillAutomaticSideChoices = db.transaction(function fillChoicesTx(sessionId, effectiveSchedule) {
+  const players = db.prepare(`
+    SELECT sp.user_id, sp.left_at, u.role FROM session_players sp JOIN users u ON u.id = sp.user_id
+    WHERE sp.session_id = ?
+  `).all(sessionId);
+  const automatic = players.filter(p => p.role === 'bot' || p.left_at);
+  if (!automatic.length) return;
+
+  const cpu = sessionComputer(sessionId);
+  const ownerOf = new Map(db.prepare('SELECT team_id, user_id FROM team_ownerships WHERE session_id = ?').all(sessionId).map(r => [r.team_id, r.user_id]));
+  const haveChoice = new Set(db.prepare('SELECT match_id FROM match_choices WHERE session_id = ?').all(sessionId).map(r => r.match_id));
+  const processed = new Set(db.prepare('SELECT match_id FROM match_results WHERE session_id = ?').all(sessionId).map(r => r.match_id));
+  const insert = db.prepare(`
+    INSERT OR IGNORE INTO match_choices (session_id, match_id, chosen_team_id, chosen_user_id, opponent_user_id)
+    VALUES (?, ?, ?, ?, ?)
+  `);
+
+  for (const match of effectiveSchedule) {
+    if (haveChoice.has(match.id) || processed.has(match.id)) continue;
+    const owner = ownerOf.get(match.team1);
+    if (!owner || owner !== ownerOf.get(match.team2)) continue;
+    const chooser = automatic.find(p => p.user_id === owner);
+    const opponent = players.find(p => p.user_id !== owner);
+    if (!chooser || !opponent) continue;
+    const difficulty = chooser.role === 'bot' ? cpu?.difficulty : 'normal';
+    const chosen = computer.pickSide({
+      team1: IPL_TEAMS.find(t => t.id === match.team1),
+      team2: IPL_TEAMS.find(t => t.id === match.team2),
+      difficulty,
+    });
+    insert.run(sessionId, match.id, chosen, owner, opponent.user_id);
+  }
+});
 
 const autoApplyFinishedMatches = db.transaction(function autoApplyTx({ sessionId, effectiveSchedule, actorUserId }) {
   const applied = [];
@@ -491,7 +587,7 @@ const seedTeamsForTesting = db.transaction(function seedTeamsForTestingTx(sessio
 const ACTIVE_SESSION_SQL = `
   SELECT gs.* FROM game_sessions gs
   JOIN session_players sp ON gs.id = sp.session_id
-  WHERE sp.user_id = ? AND gs.status != 'finished'
+  WHERE sp.user_id = ? AND gs.status != 'finished' AND sp.left_at IS NULL
   ORDER BY
     CASE gs.status
       WHEN 'active' THEN 0
@@ -527,6 +623,41 @@ const createSessionTx = db.transaction((userId) => {
 router.post('/session', authMiddleware, allowFields([]), (req, res) => {
   try {
     const sessionId = createSessionTx(req.user.id);
+    res.json({ session: getSessionState(sessionId, req.user.id) });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// A game against the computer. The computer is a fresh account per game with role 'bot':
+// it has no usable password (login also refuses the role), so nobody can act as it.
+// Because it's an ordinary player row, every existing rule and membership check applies.
+const createComputerSessionTx = db.transaction((userId, difficulty) => {
+  const existingSession = db.prepare(ACTIVE_SESSION_SQL).get(userId);
+  if (existingSession) return existingSession.id;
+
+  const botId = uuidv4();
+  const botName = `cpu_${crypto.randomBytes(8).toString('hex')}`;
+  db.prepare("INSERT INTO users (id, username, password_hash, role) VALUES (?, ?, '!', 'bot')").run(botId, botName);
+
+  const id = uuidv4();
+  db.prepare('INSERT INTO game_sessions (id, status, invite_code, creator_id, bot_difficulty) VALUES (?, ?, ?, ?, ?)')
+    .run(id, 'auction', newInviteCode(), userId, difficulty);
+  db.prepare('INSERT INTO session_players (session_id, user_id, credits) VALUES (?, ?, ?)').run(id, userId, STARTING_CREDITS);
+  db.prepare('INSERT INTO session_players (session_id, user_id, credits) VALUES (?, ?, ?)').run(id, botId, STARTING_CREDITS);
+  upsertAuctionState(id, { currentTeamIndex: 0, activeTeamId: null, roundEndsAt: null, status: 'pending' });
+  return id;
+});
+
+// POST /api/game/session/computer - play the computer ({ difficulty: 'easy' | 'normal' | 'hard' })
+router.post('/session/computer', authMiddleware, allowFields(['difficulty']), (req, res) => {
+  try {
+    const { difficulty } = req.body;
+    if (!computer.DIFFICULTIES.includes(difficulty)) {
+      return res.status(400).json({ error: `Difficulty must be one of: ${computer.DIFFICULTIES.join(', ')}` });
+    }
+    const sessionId = createComputerSessionTx(req.user.id, difficulty);
     res.json({ session: getSessionState(sessionId, req.user.id) });
   } catch (err) {
     console.error(err);
@@ -581,24 +712,49 @@ router.get('/session', authMiddleware, (req, res) => {
   }
 });
 
+// Leaving during a season ends the game only for you: your teams stay in play and the other
+// player keeps scoring against them. Before the season starts (waiting / auction) there is
+// nothing to keep, so the game ends for both. A game against the computer simply ends.
 const leaveSessionTx = db.transaction((userId) => {
   const sessionRow = db.prepare(ACTIVE_SESSION_SQL).get(userId);
   if (!sessionRow) return null;
+
+  const humansStaying = db.prepare(`
+    SELECT COUNT(*) AS c FROM session_players sp JOIN users u ON u.id = sp.user_id
+    WHERE sp.session_id = ? AND sp.user_id != ? AND sp.left_at IS NULL AND u.role != 'bot'
+  `).get(sessionRow.id, userId).c;
+
+  if (sessionRow.status === 'active' && humansStaying > 0) {
+    db.prepare("UPDATE session_players SET left_at = strftime('%s','now') WHERE session_id = ? AND user_id = ?").run(sessionRow.id, userId);
+    return { sessionId: sessionRow.id, ended: false };
+  }
+
   db.prepare("UPDATE game_sessions SET status = 'finished' WHERE id = ?").run(sessionRow.id);
   db.prepare('DELETE FROM bids WHERE session_id = ?').run(sessionRow.id);
   db.prepare('DELETE FROM home_team_selections WHERE session_id = ?').run(sessionRow.id);
   db.prepare('DELETE FROM auction_state WHERE session_id = ?').run(sessionRow.id);
-  return sessionRow.id;
+  return { sessionId: sessionRow.id, ended: true };
 });
 
 // POST /api/game/session/leave - leave current ongoing session
 router.post('/session/leave', authMiddleware, allowFields([]), (req, res) => {
   try {
-    const sessionId = leaveSessionTx(req.user.id);
-    if (!sessionId) return res.json({ left: false, session: null });
+    const result = leaveSessionTx(req.user.id);
+    if (!result) return res.json({ left: false, session: null });
+    const { sessionId, ended } = result;
+    const io = req.app.get('io');
+    const room = `session:${sessionId}`;
 
-    broadcast(req, sessionId, 'state-update', { event: 'session-ended' });
-    req.app.get('io')?.in(`session:${sessionId}`).socketsLeave(`session:${sessionId}`);
+    if (ended) {
+      broadcast(req, sessionId, 'state-update', { event: 'session-ended' });
+      io?.in(room).socketsLeave(room);
+    } else {
+      // Only the leaver's own connections stop receiving this game's events.
+      broadcast(req, sessionId, 'state-update', { event: 'player-left', username: req.user.username });
+      io?.in(room).fetchSockets().then((sockets) => {
+        sockets.filter(s => s.data.user?.id === req.user.id).forEach(s => s.leave(room));
+      }).catch(() => {});
+    }
     res.json({ left: true, session: null });
   } catch (err) {
     console.error(err);
@@ -612,26 +768,25 @@ const selectHomeTeamTx = db.transaction((sessionId, userId, teamId) => {
   if (!myPlayer) return { status: 403, error: 'Not in this session' };
   if (myPlayer.homeTeam) return { status: 400, error: 'You already selected a home team' };
 
+  // First come, first served: a team the other player already took can't be picked.
   const alreadyOwned = state.players.some(p => p.teams.some(t => t.teamId === teamId));
   if (alreadyOwned) return { status: 400, error: 'Team already owned' };
   if (myPlayer.teams.length >= MAX_TEAMS) return { status: 400, error: 'Squad full' };
 
-  db.prepare('INSERT OR REPLACE INTO home_team_selections (session_id, user_id, team_id) VALUES (?, ?, ?)').run(sessionId, userId, teamId);
+  db.prepare('INSERT INTO team_ownerships (id, session_id, user_id, team_id, price_paid, is_home_team) VALUES (?, ?, ?, ?, 0, 1)').run(uuidv4(), sessionId, userId, teamId);
 
-  const otherPlayer = state.players.find(p => p.id !== userId);
-  const otherSelection = otherPlayer
-    ? db.prepare('SELECT * FROM home_team_selections WHERE session_id = ? AND user_id = ?').get(sessionId, otherPlayer.id)
-    : null;
-
-  let conflict = false;
-  if (otherSelection && otherSelection.team_id === teamId) {
-    conflict = true; // Both want the same team: bidding war, don't auto-assign.
-  } else {
-    db.prepare('INSERT INTO team_ownerships (id, session_id, user_id, team_id, price_paid, is_home_team) VALUES (?, ?, ?, ?, 0, 1)').run(uuidv4(), sessionId, userId, teamId);
+  // The computer picks its free home team straight after you.
+  let computerPick = null;
+  const cpu = sessionComputer(sessionId);
+  if (cpu && !state.players.find(p => p.id === cpu.userId)?.homeTeam) {
+    computerPick = computer.pickHomeTeam({ available: unownedTeams(sessionId), difficulty: cpu.difficulty });
+    if (computerPick) {
+      db.prepare('INSERT INTO team_ownerships (id, session_id, user_id, team_id, price_paid, is_home_team) VALUES (?, ?, ?, ?, 0, 1)').run(uuidv4(), sessionId, cpu.userId, computerPick);
+    }
   }
 
   syncAuctionState(sessionId);
-  return { conflict };
+  return { computerPick };
 });
 
 // POST /api/game/home-team - select home team (free)
@@ -645,49 +800,31 @@ router.post('/home-team', authMiddleware, requireSessionMember({ allowedStatuses
 
     const { username } = req.user;
     broadcast(req, sessionId, 'auction-update', {
-      type: result.conflict ? 'bid-war-started' : 'home-team-selected',
+      type: 'home-team-selected',
       teamId, userId: req.user.id, username,
-      message: result.conflict
-        ? `Both players want ${teamShort(teamId)}. Bidding war.`
-        : `${username} picked ${teamShort(teamId)} as their free home team`,
+      message: `${username} picked ${teamShort(teamId)} as their free home team`,
     });
-    res.json({ session: getSessionState(sessionId, req.user.id), conflict: result.conflict });
+    if (result.computerPick) {
+      broadcast(req, sessionId, 'auction-update', {
+        type: 'home-team-selected',
+        teamId: result.computerPick, username: COMPUTER_NAME,
+        message: `${COMPUTER_NAME} picked ${teamShort(result.computerPick)} as its free home team`,
+      });
+    }
+    res.json({ session: getSessionState(sessionId, req.user.id) });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Server error' });
   }
 });
 
+// amount >= 1 is a bid; amount 0 is a pass ("I don't want this team"). Bids are sealed: the
+// other player only learns that you've decided, never the amount. Once every player who can
+// still buy a team has decided, the round ends straight away instead of waiting for the timer.
 const placeBidTx = db.transaction((sessionId, userId, teamId, amount) => {
   const playerBalance = db.prepare('SELECT credits FROM session_players WHERE session_id = ? AND user_id = ?').get(sessionId, userId);
   if (!playerBalance) return { status: 403, error: 'Not in this session' };
   if (playerBalance.credits < amount) return { status: 400, error: 'Insufficient cr' };
-
-  const state = getSessionState(sessionId, userId);
-  const pendingHomeBid = getPendingBidTeam(sessionId);
-  if (pendingHomeBid) {
-    if (teamId !== pendingHomeBid) return { status: 400, error: 'Home-team bid is active for a different team' };
-
-    db.prepare('DELETE FROM bids WHERE session_id = ? AND team_id = ? AND user_id = ?').run(sessionId, teamId, userId);
-    db.prepare('INSERT INTO bids (id, session_id, team_id, user_id, amount) VALUES (?, ?, ?, ?, ?)').run(uuidv4(), sessionId, teamId, userId, amount);
-
-    const allBids = db.prepare('SELECT * FROM bids WHERE session_id = ? AND team_id = ? ORDER BY amount DESC, created_at ASC').all(sessionId, teamId);
-    let resolved = null;
-    if (allBids.length >= state.players.length) {
-      if (allBids[0].amount === allBids[1].amount) {
-        resolved = { tie: true };
-      } else {
-        const winner = allBids[0];
-        db.prepare('UPDATE session_players SET credits = credits - ? WHERE session_id = ? AND user_id = ?').run(winner.amount, sessionId, winner.user_id);
-        db.prepare('INSERT INTO team_ownerships (id, session_id, user_id, team_id, price_paid, is_home_team) VALUES (?, ?, ?, ?, ?, 1)').run(uuidv4(), sessionId, winner.user_id, teamId, winner.amount);
-        db.prepare('DELETE FROM bids WHERE session_id = ? AND team_id = ?').run(sessionId, teamId);
-        db.prepare('DELETE FROM home_team_selections WHERE session_id = ?').run(sessionId);
-        resolved = { winnerId: winner.user_id, winnerName: usernameOf(winner.user_id), amount: winner.amount };
-      }
-    }
-    syncAuctionState(sessionId);
-    return { body: { resolved } };
-  }
 
   if (!bothPlayersHaveHomeTeams(sessionId)) {
     return { status: 400, error: 'Both players must choose home teams before auction starts' };
@@ -711,10 +848,31 @@ const placeBidTx = db.transaction((sessionId, userId, teamId, amount) => {
 
   db.prepare('DELETE FROM bids WHERE session_id = ? AND team_id = ? AND user_id = ?').run(sessionId, teamId, userId);
   db.prepare('INSERT INTO bids (id, session_id, team_id, user_id, amount) VALUES (?, ?, ?, ?, ?)').run(uuidv4(), sessionId, teamId, userId, amount);
-  return { body: { accepted: true, roundEndsAt: auction.round_ends_at } };
+
+  let roundEnded = null;
+  if (everyoneHasDecided(sessionId, teamId)) {
+    const resolved = resolveActiveAuctionRound(sessionId);
+    roundEnded = { teamId, winnerUserId: resolved?.winnerUserId || null };
+  }
+  return { body: { accepted: true, roundEndsAt: auction.round_ends_at, roundEnded } };
 });
 
-// POST /api/game/bid - place a bid (home-team conflict or active auction round)
+function sendBidResult(req, res, sessionId, teamId, result) {
+  if (result.error) {
+    const body = { error: result.error };
+    if (result.includeSession) body.session = getSessionState(sessionId, req.user.id);
+    return res.status(result.status).json(body);
+  }
+  const { username } = req.user;
+  // The same message for a bid and a pass, so the other player can't tell which it was.
+  broadcast(req, sessionId, 'auction-update', {
+    type: 'bid-placed', teamId, userId: req.user.id, username,
+    message: `${username} made their call on ${teamShort(teamId)}`,
+  });
+  return res.json({ session: getSessionState(sessionId, req.user.id), ...result.body });
+}
+
+// POST /api/game/bid - bid on the team on the block
 router.post('/bid', authMiddleware, requireSessionMember({ allowedStatuses: ['auction'] }), allowFields(['sessionId', 'teamId', 'amount']), (req, res) => {
   try {
     const { sessionId, teamId, amount } = req.body;
@@ -722,23 +880,19 @@ router.post('/bid', authMiddleware, requireSessionMember({ allowedStatuses: ['au
     if (!Number.isInteger(amount) || amount < 1 || amount > STARTING_CREDITS) {
       return res.status(400).json({ error: `Bid must be a whole number between 1 and ${STARTING_CREDITS} cr` });
     }
+    return sendBidResult(req, res, sessionId, teamId, placeBidTx(sessionId, req.user.id, teamId, amount));
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
 
-    const result = placeBidTx(sessionId, req.user.id, teamId, amount);
-    if (result.error) {
-      const body = { error: result.error };
-      if (result.includeSession) body.session = getSessionState(sessionId, req.user.id);
-      return res.status(result.status).json(body);
-    }
-
-    const { username } = req.user;
-    const resolved = result.body.resolved;
-    broadcast(req, sessionId, 'auction-update', resolved?.winnerName
-      ? { type: 'bid-war-resolved', teamId, userId: resolved.winnerId, username: resolved.winnerName,
-          message: `${resolved.winnerName} won ${teamShort(teamId)} for ${resolved.amount} cr!` }
-      : { type: 'bid-placed', teamId, userId: req.user.id, username,
-          message: `${username} placed a bid on ${teamShort(teamId)}` });
-
-    res.json({ session: getSessionState(sessionId, req.user.id), ...result.body });
+// POST /api/game/pass - skip the team on the block (recorded as a 0 bid, which never wins)
+router.post('/pass', authMiddleware, requireSessionMember({ allowedStatuses: ['auction'] }), allowFields(['sessionId', 'teamId']), (req, res) => {
+  try {
+    const { sessionId, teamId } = req.body;
+    if (!isTeamId(teamId)) return res.status(400).json({ error: 'Invalid teamId' });
+    return sendBidResult(req, res, sessionId, teamId, placeBidTx(sessionId, req.user.id, teamId, 0));
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Server error' });
@@ -817,6 +971,7 @@ router.get('/matches/:sessionId', authMiddleware, requireSessionMember({ from: '
     // Results are applied only once the season is active, and only from trusted sources.
     let applied = [];
     if (req.gameSession.status === 'active') {
+      fillAutomaticSideChoices(sessionId, effectiveSchedule);
       applied = autoApplyFinishedMatches({ sessionId, effectiveSchedule, actorUserId: req.user.id });
       announceAppliedResults(req, sessionId, applied);
     }

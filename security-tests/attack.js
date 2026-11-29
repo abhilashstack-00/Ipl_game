@@ -148,10 +148,11 @@ async function register(name) {
   const ms = await call('GET', `/game/matches/${sid}`, A.token);
   const rows = ms.data.results.filter((x) => x.match_id === cm.id);
   const awarded = ms.data.results.reduce((acc, x) => acc + x.points_to_winner + x.points_to_loser, 0);
-  const pa = (await call('GET', '/auth/me', A.token)).data.user.points;
-  const pb = (await call('GET', '/auth/me', B.token)).data.user.points;
-  record('Concurrent writes: one result row, points match ledger', rows.length === 1 && pa + pb === awarded,
-    `rows for ${cm.id}=${rows.length}, user points=${pa + pb}, ledger points=${awarded}`);
+  // Scores are kept per game (session_players), so compare this game's scores with its ledger.
+  const gamePlayers = (await call('GET', '/game/session', A.token)).data.session.players;
+  const gamePoints = gamePlayers.reduce((acc, p) => acc + p.points, 0);
+  record('Concurrent writes: one result row, points match ledger', rows.length === 1 && gamePoints === awarded,
+    `rows for ${cm.id}=${rows.length}, game points=${gamePoints}, ledger points=${awarded}`);
 
   // --- Invalid state transitions ------------------------------------------
   const so = sameOwnerWithResult;
@@ -205,6 +206,14 @@ async function register(name) {
   record('Fractional bid amount', r.status === 400, `HTTP ${r.status} ${r.data?.error || ''}`);
   r = await call('POST', '/game/bid', D.token, { sessionId: dsid, teamId: active, amount: 5, userId: E.user.id });
   record('Forged userId in HTTP body', r.status === 400, `HTTP ${r.status} ${r.data?.error || ''}`);
+  const eView = (await call('GET', '/game/session', E.token)).data.session;
+  const dView = (await call('GET', '/game/session', D.token)).data.session;
+  record("Opponent can't see your sealed bid", eView.auction.myBid === null && dView.auction.myBid === 10 && !('bids' in eView),
+    `opponent sees myBid=${eView.auction.myBid}, bidder sees ${dView.auction.myBid}`);
+  r = await call('POST', '/game/pass', E.token, { sessionId: dsid, teamId: active });
+  const dWon = r.data?.session?.players?.find((p) => p.id === D.user.id)?.teams?.some((t) => t.teamId === active);
+  record('[functional] Two-player round ends once both have decided (bid vs pass)', r.status === 200 && r.data.roundEnded && dWon,
+    `HTTP ${r.status} roundEnded=${!!r.data?.roundEnded} bidder won=${dWon}`);
 
   // --- Auction ends early when one squad is full ----------------------------
   // Needs short rounds: start the server with TEST_ROUND_SECONDS=2 (only honoured with ALLOW_TEST_HELPER=true).
@@ -286,6 +295,109 @@ async function register(name) {
       record('Different-case lookalike of an ADMIN_USERNAMES name', r.status === 403, `HTTP ${r.status} ${r.data?.error || ''}`);
     }
   }
+
+  // --- Play the computer --------------------------------------------------------
+  const H = await register(`hana_${tag}`);
+  r = await call('POST', '/game/session/computer', H.token, { difficulty: 'impossible' });
+  record('Computer game with an unknown difficulty', r.status === 400, `HTTP ${r.status} ${r.data?.error || ''}`);
+  r = await call('POST', '/game/session/computer', H.token, { difficulty: 'easy', botCredits: 999 });
+  record('Computer game with extra fields (e.g. botCredits)', r.status === 400, `HTTP ${r.status} ${r.data?.error || ''}`);
+
+  r = await call('POST', '/game/session/computer', H.token, { difficulty: 'normal' });
+  const hs = r.data?.session;
+  const hsid = hs?.session?.id;
+  const cpu = hs?.players?.find((p) => p.isComputer);
+  record('[functional] Start a game against the computer', r.status === 200 && hs.session.status === 'auction' && hs.session.vsComputer && cpu?.username === 'Computer',
+    `HTTP ${r.status} status=${hs?.session?.status} players=${hs?.players?.length}`);
+
+  const botToken = jwt.sign({ id: cpu.id, username: 'Computer' }, SECRET, { algorithm: 'HS256', expiresIn: '1h' });
+  r = await call('GET', '/auth/me', botToken);
+  const botSock = await connect(botToken);
+  record("A validly signed token for the computer's account is refused", r.status === 401 && !botSock.ok,
+    `HTTP ${r.status}, socket ${botSock.ok ? 'connected' : 'refused'}`);
+  botSock.socket.close();
+
+  r = await call('POST', '/game/bid', C.token, { sessionId: hsid, teamId: 'csk', amount: 5 });
+  record("Outsider bids in someone's computer game", r.status === 403, `HTTP ${r.status}`);
+
+  r = await call('POST', '/game/home-team', H.token, { sessionId: hsid, teamId: 'mi' });
+  const afterHome = r.data?.session;
+  const cpuHome = afterHome?.players?.find((p) => p.isComputer)?.homeTeam;
+  record('[functional] The computer picks its home team straight after you', r.status === 200 && !!cpuHome && cpuHome !== 'mi' && afterHome.auction?.status === 'running',
+    `computer took ${cpuHome}, auction ${afterHome?.auction?.status}`);
+
+  const lot1 = afterHome?.auction?.activeTeamId;
+  r = await call('POST', '/game/bid', H.token, { sessionId: hsid, teamId: lot1, amount: 0 });
+  record('Zero bid through /bid (passes go through /pass)', r.status === 400, `HTTP ${r.status}`);
+  r = await call('POST', '/game/pass', H.token, { sessionId: hsid, teamId: lot1, amount: 50 });
+  record('Pass with an amount attached', r.status === 400, `HTTP ${r.status}`);
+  r = await call('POST', '/game/pass', H.token, { sessionId: hsid, teamId: lot1 });
+  record('[functional] The round ends as soon as both sides have decided', r.status === 200 && r.data?.roundEnded && r.data.session.auction.activeTeamId !== lot1,
+    `HTTP ${r.status} next lot=${r.data?.session?.auction?.activeTeamId}`);
+
+  // Play the rest: bid base price on every lot until the auction is over.
+  let hState = r.data?.session;
+  let sawLastChance = false;
+  for (let i = 0; i < 30 && hState?.auction?.status === 'running'; i++) {
+    const lot = hState.auction.activeTeamId;
+    if (hState.auction.pass === 2) sawLastChance = true;
+    const me = hState.players.find((p) => !p.isComputer);
+    const team = (await call('GET', '/game/ipl-data')).data.teams.find((t) => t.id === lot);
+    const amount = Math.min(team.basePrice, me.credits - (5 - me.teams.length - 1));
+    r = amount >= 1 && me.teams.length < 5
+      ? await call('POST', '/game/bid', H.token, { sessionId: hsid, teamId: lot, amount })
+      : await call('POST', '/game/pass', H.token, { sessionId: hsid, teamId: lot });
+    hState = r.data?.session || (await call('GET', '/game/session', H.token)).data.session;
+  }
+  const cpuEnd = hState.players.find((p) => p.isComputer);
+  const meEnd = hState.players.find((p) => !p.isComputer);
+  const owned = new Set([...cpuEnd.teams, ...meEnd.teams].map((t) => t.teamId));
+  record('[functional] Computer auction finishes with valid squads and credits', hState.auction.status === 'completed'
+    && cpuEnd.credits >= 0 && meEnd.credits >= 0 && cpuEnd.teams.length <= 5 && meEnd.teams.length <= 5
+    && owned.size === cpuEnd.teams.length + meEnd.teams.length,
+    `you ${meEnd.teams.length} teams/${meEnd.credits} cr, computer ${cpuEnd.teams.length} teams/${cpuEnd.credits} cr, last-chance round ${sawLastChance ? 'used' : 'not needed'}`);
+  r = await call('POST', '/game/finalize-auction', H.token, { sessionId: hsid });
+  record('[functional] Start the season against the computer', r.status === 200 && r.data?.session?.session?.status === 'active', `HTTP ${r.status}`);
+
+  // When the computer owns both teams in a match, it picks a side by itself.
+  const hm = (await call('GET', `/game/matches/${hsid}`, H.token)).data.matches;
+  const cpuDoubles = hm.filter((m) => m.bothSameUser && m.team1Owner?.userId === cpuEnd.id && !m.processed);
+  record('[functional] The computer picks a side when it owns both teams', cpuDoubles.every((m) => m.matchChoice?.chosenUserId === cpuEnd.id),
+    `${cpuDoubles.length} such match(es), ${cpuDoubles.filter((m) => m.matchChoice).length} with a side picked`);
+  r = await call('POST', '/game/session/leave', H.token);
+  const hAfter = (await call('GET', '/game/session', H.token)).data.session;
+  record('[functional] Leaving a computer game ends it', r.data?.left && hAfter === null, `left=${r.data?.left} session=${hAfter ? hAfter.session.status : 'none'}`);
+
+  // --- Last-chance round for unsold teams ------------------------------------------
+  // Both players pass on every team: each team should come up a second time, then the auction ends.
+  const I = await register(`ivy_${tag}`);
+  const J = await register(`jon_${tag}`);
+  const isn = (await call('POST', '/game/session', I.token)).data.session.session;
+  await call('POST', '/game/session/join', J.token, { inviteCode: isn.inviteCode });
+  await call('POST', '/game/home-team', I.token, { sessionId: isn.id, teamId: 'csk' });
+  await call('POST', '/game/home-team', J.token, { sessionId: isn.id, teamId: 'mi' });
+  let iState = (await call('GET', '/game/session', I.token)).data.session;
+  const lotsSeen = { 1: 0, 2: 0 };
+  for (let i = 0; i < 20 && iState.auction?.status === 'running'; i++) {
+    lotsSeen[iState.auction.pass] += 1;
+    await call('POST', '/game/pass', I.token, { sessionId: isn.id, teamId: iState.auction.activeTeamId });
+    r = await call('POST', '/game/pass', J.token, { sessionId: isn.id, teamId: iState.auction.activeTeamId });
+    iState = r.data.session;
+  }
+  record('[functional] Teams nobody bid on come up once more, then the auction ends',
+    lotsSeen[1] === 8 && lotsSeen[2] === 8 && iState.auction.status === 'completed',
+    `first pass ${lotsSeen[1]} lots, last-chance pass ${lotsSeen[2]} lots, auction ${iState.auction.status}`);
+
+  // --- Leaving a two-player season ----------------------------------------------
+  r = await call('POST', '/game/session/leave', A.token);
+  const aMatches = await call('GET', `/game/matches/${sid}`, A.token);
+  const bView = (await call('GET', '/game/session', B.token)).data.session;
+  const aSeen = bView?.players?.find((p) => p.id === A.user.id);
+  record('A player who left a game can no longer read it', aMatches.status === 403, `HTTP ${aMatches.status}`);
+  record('[functional] Leaving a season ends it only for the leaver', bView?.session?.id === sid && bView.session.status === 'active' && aSeen?.left === true && aSeen.teams.length > 0,
+    `other player's game: ${bView?.session?.status}, leaver marked left=${aSeen?.left}, leaver's teams kept=${aSeen?.teams?.length}`);
+  r = await call('GET', `/game/matches/${sid}`, B.token);
+  record('[functional] The remaining player keeps scoring', r.status === 200 && r.data.results.length > 0, `HTTP ${r.status}, ${r.data?.results?.length} results`);
 
   // --- Rate limits (run last: they lock this IP out of logins for 15 minutes) ---
   const lim = await register(`lim_${tag}`);

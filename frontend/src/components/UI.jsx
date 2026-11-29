@@ -59,7 +59,7 @@ export function ScoreStrip({ me, opponent, mine = 0, theirs = 0, className = '' 
         <span className={theirs > mine ? 'text-ink' : 'text-ink-2'}>{theirs}</span>
       </div>
       <div className="px-3 py-2 min-w-0 text-right">
-        <div className="eyebrow">Opponent</div>
+        <div className="eyebrow">{opponent?.left ? 'Left the game' : 'Opponent'}</div>
         <div className="text-sm font-medium truncate">{opponent?.username || 'Waiting…'}</div>
       </div>
     </div>

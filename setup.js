@@ -52,7 +52,8 @@ if (adminFlag !== -1 || revokeFlag !== -1) {
     console.error('Usage: node setup.js --admin <username>')
     process.exit(1)
   }
-  const changed = db.prepare('UPDATE users SET role = ? WHERE username = ?').run(promote ? 'admin' : 'player', target).changes
+  // Computer opponents (role 'bot') are never promoted or changed.
+  const changed = db.prepare("UPDATE users SET role = ? WHERE username = ? AND role != 'bot'").run(promote ? 'admin' : 'player', target).changes
   console.log(changed ? `  ✓ ${target} is now ${promote ? 'an admin' : 'a player'}` : `  ✗ No user named "${target}"`)
   db.close()
   process.exit(changed ? 0 : 1)

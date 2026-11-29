@@ -36,7 +36,7 @@ function isConfiguredAdmin(username) {
 // Promote listed users that already exist. Called once at startup.
 function promoteConfiguredAdmins(db) {
   if (ADMIN_USERNAMES.size === 0) return 0;
-  const promote = db.prepare("UPDATE users SET role = 'admin' WHERE username = ? AND role != 'admin'");
+  const promote = db.prepare("UPDATE users SET role = 'admin' WHERE username = ? AND role = 'player'");
   const promoted = db.transaction((names) => {
     let changed = 0;
     for (const name of names) changed += promote.run(name).changes;

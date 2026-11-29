@@ -71,7 +71,7 @@ export function GameProvider({ children }) {
 
       socket.on('auction-update', (data) => {
         setAuctionLog(prev => [data.message, ...prev.slice(0, 19)])
-        addNotification(data.message, data.type === 'bid-war-started' ? 'warning' : 'success')
+        addNotification(data.message, 'success')
         fetchSession()
       })
 
@@ -86,7 +86,10 @@ export function GameProvider({ children }) {
         fetchSession()
       })
 
-      socket.on('state-update', () => {
+      socket.on('state-update', (data) => {
+        if (data?.event === 'player-left') {
+          addNotification(`${data.username} left the game. Their teams stay in play, so you keep scoring.`, 'info')
+        }
         fetchSession()
         fetchMatches(session.session.id)
       })
@@ -106,6 +109,16 @@ export function GameProvider({ children }) {
     setLoading(true)
     try {
       const r = await api.post('/game/session')
+      setSession(r.data.session)
+      return r.data.session
+    } finally { setLoading(false) }
+  }
+
+  // A game against the computer: 'easy' | 'normal' | 'hard'. The computer plays on the server.
+  const createComputerSession = async (difficulty) => {
+    setLoading(true)
+    try {
+      const r = await api.post('/game/session/computer', { difficulty })
       setSession(r.data.session)
       return r.data.session
     } finally { setLoading(false) }
@@ -143,8 +156,9 @@ export function GameProvider({ children }) {
     return r.data
   }
 
-  const buyTeam = async (sessionId, teamId) => {
-    const r = await api.post('/game/buy-team', { sessionId, teamId })
+  // Skip the team on the block. The other player only sees that you've decided, not how.
+  const passTeam = async (sessionId, teamId) => {
+    const r = await api.post('/game/pass', { sessionId, teamId })
     setSession(r.data.session)
     return r.data
   }
@@ -183,9 +197,9 @@ export function GameProvider({ children }) {
   return (
     <GameContext.Provider value={{
       session, matches, loading, auctionLog, notifications,
-      fetchSession, fetchMatches, createSession, joinSession,
+      fetchSession, fetchMatches, createSession, createComputerSession, joinSession,
       leaveSession,
-      selectHomeTeam, placeBid, buyTeam, finalizeAuction, processMatch, chooseSide,
+      selectHomeTeam, placeBid, passTeam, finalizeAuction, processMatch, chooseSide,
       adminSetMatchResult, addNotification,
     }}>
       {children}

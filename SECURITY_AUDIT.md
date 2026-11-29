@@ -73,11 +73,13 @@ Socket events are emitted only after the transaction function returns. Two uniqu
    - A distributed attacker with many IPs is slowed, not stopped. Strong passwords remain the real defence. Usernames can't be locked out from another IP.
 7. **HTTPS** is assumed to be terminated by the host (Render / GitHub Pages).
 8. **Match-choice lock uses UTC dates.** The schedule has no kickoff times, so sides lock at 00:00 UTC on match day. That is safe for IPL evening fixtures but coarse.
-9. **Game-design behavior left unchanged** (not security bugs, noted for the backlog):
-   - Either player leaving ends the session for both.
-   - Points and wins are global per user rather than per session.
-   - The home-team "bidding war" path is effectively unreachable: the first pick is assigned immediately, so the second player gets "Team already owned".
-   - `seedTeamsForTesting` orders players by a 1-second-resolution timestamp, so seeded ownership is random.
+9. **Game-design behavior.** Fixed 29 Nov 2026: leaving a season now ends it only for the leaver, scores are per game, and the unreachable home-team "bidding war" code was removed. Still true: `seedTeamsForTesting` orders players by a 1-second-resolution timestamp, so seeded ownership is random.
+10. **The computer opponent is an account** (added 29 Nov 2026), so every existing check applies to it unchanged. It is a `users` row with `role = 'bot'` and password hash `'!'`, which bcrypt can never match. It can't be used because:
+    - login refuses the role before checking a password;
+    - `verifyTokenAndLoadUser` refuses it, so even a validly signed token for its id gets 401 on HTTP and is refused on sockets (tested);
+    - `ADMIN_USERNAMES` promotes only `role = 'player'`, and `setup.js` won't change a bot.
+    Its moves are made by the server only, inside the same transactions as the players' moves, and it sees only what a player would: the team on the block, its own credits and squad. It never reads the other side's bids or any match result. It picks a side by team strength, not by result, so picking late can't be used to cheat. Each computer game adds one row to `users`; nothing cleans them up yet (harmless at this scale).
+11. **Passing and early round ends.** A pass is stored as a 0 bid and excluded when picking a winner. The broadcast message is the same for a bid and a pass, and `auction.myBid` only shows the caller's own decision, so bids stay sealed. A player can still tell that the other has decided. That is unavoidable, because the round ending early reveals it anyway.
 
 ---
 
@@ -105,6 +107,9 @@ Automated in `security-tests/attack.js` (results from the final run):
 | Password spraying | Wrong passwords across many usernames from one IP | 429 within 50 failures |
 | Mass registration | Registering past 20 accounts in an hour from one IP | 429 |
 | Rate limit side effects (functional) | Other accounts log in 12 times in a row during a lockout | 200 ×12 |
+| Computer opponent | Signed token for the bot's id (HTTP and socket); outsider bids in a computer game; unknown difficulty; extra body fields | 401 + refused / 403 / 400 / 400 |
+| Sealed bids | Opponent's session state after you bid; zero bid through `/bid`; pass with an amount | `myBid` null / 400 / 400 |
+| Leaving | Leaver reads the game afterwards; the other player keeps the game and keeps scoring | 403 / active, scoring |
 | Normal play (functional) | Join, home teams, bid | all 200 |
 
 Manual checks worth doing after deploy:

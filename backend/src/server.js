@@ -89,7 +89,7 @@ io.on('connection', (socket) => {
     }
     const member = db.prepare(`
       SELECT 1 FROM session_players sp JOIN game_sessions gs ON gs.id = sp.session_id
-      WHERE sp.session_id = ? AND sp.user_id = ? AND gs.status != 'finished'
+      WHERE sp.session_id = ? AND sp.user_id = ? AND gs.status != 'finished' AND sp.left_at IS NULL
     `).get(sessionId, userId);
     if (!member) {
       socket.emit('join-error', { error: 'Not a member of this session' });

@@ -152,6 +152,26 @@ function init() {
     db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'player'");
   }
 
+  // Adds a column if an older database doesn't have it yet.
+  const addColumn = (table, column, definition) => {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+    if (!cols.some(c => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  };
+
+  // Games against the computer: its difficulty ('easy' | 'normal' | 'hard'); NULL for two-player games.
+  // The computer itself is a users row with role = 'bot' that can never log in.
+  addColumn('game_sessions', 'bot_difficulty', 'TEXT');
+
+  // Each game keeps its own score. (users.points etc. were shared across every game a player played.)
+  for (const col of ['points', 'wins', 'losses', 'draws', 'matches_played']) {
+    addColumn('session_players', col, 'INTEGER NOT NULL DEFAULT 0');
+  }
+  // Set when a player leaves a season in progress. Their teams stay in play for the other player.
+  addColumn('session_players', 'left_at', 'INTEGER');
+
+  // 1 = the first pass through the teams, 2 = the last-chance pass for teams nobody bid on.
+  addColumn('auction_state', 'pass', 'INTEGER NOT NULL DEFAULT 1');
+
   // Official results entered by an admin when the live provider has none. Global, not per session.
   db.exec(`
     CREATE TABLE IF NOT EXISTS official_results (

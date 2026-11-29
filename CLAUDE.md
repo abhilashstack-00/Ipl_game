@@ -1,6 +1,6 @@
 # IPL Strategy Arena
 
-Two-player IPL fantasy game. Players auction real IPL teams with virtual credits (no real money), then earn points from real match results: win +2, draw/no-result +1 each, loss 0.
+Two-player IPL fantasy game, against a friend or the computer. Players auction real IPL teams with virtual credits (no real money), then earn points from real match results: win +2, draw/no-result +1 each, loss 0.
 
 - Live frontend: https://abhilashstack-00.github.io/Ipl_game/ (GitHub Pages, HashRouter)
 - Backend: Render web service (`backend/`), free tier
@@ -30,6 +30,7 @@ Vite proxies `/api` and `/socket.io` to `localhost:3002`.
 - `backend/src/services/liveScores.js`: CricAPI client, the trusted result source. Refreshes on a call budget (free plan: 100 calls/day): every 20 min while a match is due today (09:00-20:00 UTC), every 6 h otherwise, hard cap `CRICAPI_DAILY_LIMIT` (90) per UTC day, series ID cached a day, concurrent requests share one refresh, 15 min back-off after an error.
 - `backend/src/middleware/rateLimit.js`: in-memory rate limiter used by `routes/auth.js`. Failed logins: 10 per 15 min per IP+username, 50 per 15 min per IP. Registrations: 20 accounts per hour per IP. Keyed on `req.ip`, so `trust proxy` in `server.js` must match the proxy hops (1 on Render via `RENDER=true`, override with `TRUST_PROXY_HOPS`). The Admin page's "Server checks" shows the IP the server sees.
 - `backend/src/services/adminBootstrap.js`: `ADMIN_USERNAMES` env var, applied at startup and at registration
+- `backend/src/services/computerPlayer.js`: the computer opponent's decisions as pure functions (`decideBid`, `pickHomeTeam`, `pickSide`), unit tested. The computer is a per-game `users` row with `role = 'bot'`, password hash `'!'`; login, `verifyTokenAndLoadUser` (HTTP and sockets), `ADMIN_USERNAMES` and `setup.js` all refuse or skip bots. Its bid is written inside the transaction that opens each round (`openRound` → `placeComputerBid`). Its side choice, and a departed player's, is filled in by `fillAutomaticSideChoices` on `GET /matches`.
 - `backend/src/db/database.js`: schema and in-place migrations (`ALTER TABLE` guarded by `PRAGMA table_info`)
 - `backend/src/db/iplData.js`: teams and the static IPL 2026 schedule
 - `frontend/src/context/GameContext.jsx`: API calls and socket listeners (incl. `chooseSide` for matches where one player owns both teams)
@@ -51,13 +52,17 @@ These were added after an audit. Several were exploitable before. Keep them true
 7. `ALLOW_TEST_HELPER` must stay false in production.
 
 ## Testing
-`security-tests/attack.js` runs about 45 attack and functional checks against a local server. See `security-tests/README.md`. Run it after any backend change; every line should say `SECURE`. The rate-limit checks run last because they lock the test IP out of logins.
+`security-tests/attack.js` runs about 64 attack and functional checks against a local server. See `security-tests/README.md`. Run it after any backend change; every line should say `SECURE`. The rate-limit checks run last because they lock the test IP out of logins.
 Unit tests use Node's built-in `node:test` (no extra dependency): `cd backend && npm test` runs `backend/test/*.test.js`. They fake `fetch` and the clock, so they need no server or network.
 Use a throwaway database: `rm -rf backend/data` first, and start the server with `PORT=3101 ALLOW_TEST_HELPER=true TEST_ROUND_SECONDS=2`. Pass the same `ADMIN_USERNAMES` to the server and the harness to include the admin-bootstrap checks. `TEST_ROUND_SECONDS` (1-20) shortens auction rounds and is ignored unless `ALLOW_TEST_HELPER=true`.
 
 ## Auction rules (server-side, `routes/game.js`)
-- Each player picks one free home team, then the other teams are auctioned once each, in `IPL_TEAMS` order, 20 s per round. Highest valid bid wins; a team with no bids is skipped.
+- Each player picks one free home team, first come first served (a taken team is refused; there is no home-team bidding war any more). Against the computer, it picks straight after the player.
+- Then the other teams are auctioned in `IPL_TEAMS` order. Players bid (`POST /bid`, 1-100) or pass (`POST /pass`, stored as a 0 bid that never wins). A round ends after 20 s or as soon as every player who can still buy has decided (`everyoneHasDecided`). Highest valid bid wins. `auction.myBid` in the session state is only the caller's own decision; bids stay sealed.
+- Pass 2 (`auction_state.pass`): if the first pass ends with unsold teams and both squads have room, the unsold teams come up once more. Whatever is still unsold after that stays unsold.
 - `concludeAuctionIfSquadFull`: as soon as one player has 5 teams, every unsold team (including skipped ones) goes to the other player at base price, credits floored at 0, marked `team_ownerships.auto_assigned = 1`, and the auction is `completed`. 10 teams minus 5 always equals the other player's open slots.
+- Scores live per game on `session_players` (points, wins, losses, draws, matches_played). `users.points` etc. are no longer updated.
+- Leaving: during a season with another human still playing, only the leaver leaves (`session_players.left_at`; they lose access, their teams stay in play, their side choices are made automatically). Otherwise (waiting, auction, computer game, or the last human) the game ends for everyone.
 
 ## Deploy
 - **Backend (Render):** root `backend`, build `npm install`, start `npm start`. Env: `JWT_SECRET`, `FRONTEND_URLS` (origins only, e.g. `https://abhilashstack-00.github.io`), `ADMIN_USERNAMES` (the owner's username; free tier has no shell for `setup.js`), optional `LIVE_MATCH_PROVIDER=cricapi` + `CRICAPI_KEY`. Optional tuning (defaults fit the free tier): `CRICAPI_DAILY_LIMIT`, `LIVE_ACTIVE_REFRESH_MIN`, `LIVE_IDLE_REFRESH_HOURS`, `TRUST_PROXY_HOPS`. `LIVE_CACHE_MS` is no longer used.
@@ -71,7 +76,7 @@ Use a throwaway database: `rm -rf backend/data` first, and start the server with
 - The static schedule in `iplData.js` only covers 30 matches up to 20 Apr 2026; later fixtures come only from the live feed.
 - Build plan (agreed 29 Nov 2026, ordered for a resume-ready demo, then the 2027 season):
   1. **Quick fixes (done 29 Nov 2026):** login/register rate limits, live feed call budget, `npm audit fix` + express 4.22.3. Remaining advisories are moderate and unused at runtime: minimatch (nodemon, dev only) and uuid (the bug is in v3/v5/v6 with a buffer; we only call v4).
-  2. **Play the computer + head-to-head fixes:** a bot opponent (hidden `role = 'bot'` user per game, cannot log in, bids decided server-side when a round opens; Easy/Normal/Hard), rounds end once every player has bid, per-game points on `session_players` instead of `users`, a second pass for unsold teams, leaving ends the game only for the leaver, remove the unreachable home-team "bidding war" (tell the owner before deleting).
+  2. **Play the computer + head-to-head fixes (done 29 Nov 2026):** computer opponent (Easy/Normal/Hard), pass button, rounds end once both have decided, last-chance pass for unsold teams, per-game scores, leaving ends the game only for the leaver, the unreachable home-team bidding war removed. See "Auction rules".
   3. **Turso:** Render's free disk is wiped on restart, so accounts and games are lost. Use `libsql` (better-sqlite3-compatible) with an embedded replica when `TURSO_DATABASE_URL`/`TURSO_AUTH_TOKEN` are set; local dev keeps the plain file. Check `db.transaction()` behaviour first. Add a `season` column.
   4. Season picks + global rank (4 teams, 60-credit budget, captain, opt-in display names), 5. reviewer polish (CI, README screenshots, demo account), 6. matchday predictions, 7. friend leagues, 8. player auction.
 - Also open: an accessibility pass with a screen reader (labels and focus are in place; not tested with real assistive tech).

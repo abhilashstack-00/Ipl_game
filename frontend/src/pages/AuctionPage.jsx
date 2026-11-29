@@ -1,14 +1,16 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Gavel, Home, Play } from 'lucide-react'
+import { Gavel, Home, Play, SkipForward } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useGame } from '../context/GameContext'
 import { IPL_TEAMS, getTeam, MAX_TEAMS, STARTING_CREDITS } from '../utils/iplData'
 import { TeamChip, Avatar, Modal, Alert, Spinner, PageHeader, SectionHeading, InviteCodeBox } from '../components/UI'
 
+const DIFFICULTY_LABELS = { easy: 'Easy', normal: 'Normal', hard: 'Hard' }
+
 export default function AuctionPage() {
   const { user, refreshUser } = useAuth()
-  const { session, selectHomeTeam, placeBid, finalizeAuction, auctionLog, addNotification, fetchSession } = useGame()
+  const { session, selectHomeTeam, placeBid, passTeam, finalizeAuction, auctionLog, addNotification, fetchSession } = useGame()
   const navigate = useNavigate()
   const [bidAmounts, setBidAmounts] = useState({})
   const [bidError, setBidError] = useState('')
@@ -39,17 +41,18 @@ export default function AuctionPage() {
     const previousAuction = prevAuctionRef.current
 
     if (!previousAuction) {
-      prevAuctionRef.current = { activeTeamId: currentAuction.activeTeamId, status: currentAuction.status }
+      prevAuctionRef.current = { activeTeamId: currentAuction.activeTeamId, status: currentAuction.status, pass: currentAuction.pass }
       return
     }
 
     if (previousAuction.status !== 'running' && currentAuction.status === 'running' && currentAuction.activeTeamId) {
-      addNotification(`Auction started. ${getTeam(currentAuction.activeTeamId).name} is up for ${currentAuction.roundSeconds || 20} seconds.`, 'info')
+      addNotification(`Auction started. ${getTeam(currentAuction.activeTeamId).name} is up first.`, 'info')
     }
 
     if (previousAuction.activeTeamId && previousAuction.activeTeamId !== currentAuction.activeTeamId) {
       // The round ended: close an open bid dialog so it never silently switches to the next team.
-      if (!session.pendingBid) { setShowBidModal(false); setBidError('') }
+      setShowBidModal(false)
+      setBidError('')
       const endedTeamId = previousAuction.activeTeamId
       const winner = session.players.find(p => p.teams?.some(t => t.teamId === endedTeamId))
       if (winner) {
@@ -57,6 +60,10 @@ export default function AuctionPage() {
       } else {
         addNotification(`No bids for ${getTeam(endedTeamId).name}. Next team.`, 'warning')
       }
+    }
+
+    if (previousAuction.pass === 1 && currentAuction.pass === 2 && currentAuction.status === 'running') {
+      addNotification('Last chance: the teams nobody bid on come up once more.', 'info')
     }
 
     if (previousAuction.status !== 'completed' && currentAuction.status === 'completed') {
@@ -69,20 +76,23 @@ export default function AuctionPage() {
       }
     }
 
-    prevAuctionRef.current = { activeTeamId: currentAuction.activeTeamId, status: currentAuction.status }
+    prevAuctionRef.current = { activeTeamId: currentAuction.activeTeamId, status: currentAuction.status, pass: currentAuction.pass }
   }, [session?.auction, session?.players, addNotification, user?.id])
 
   if (!session) return null
 
+  const vsComputer = !!session.session?.vsComputer
+  const difficultyLabel = DIFFICULTY_LABELS[session.session?.difficulty] || ''
   const myPlayer = session.players?.find(p => p.id === user?.id)
   const opponent = session.players?.find(p => p.id !== user?.id)
-  const pendingBid = session.pendingBid
   const auction = session.auction || null
   const activeTeamId = auction?.activeTeamId || null
   const roundSeconds = auction?.roundSeconds || 20
   const roundEndsAt = auction?.roundEndsAt || null
   const secondsLeft = roundEndsAt ? Math.max(0, roundEndsAt - nowTs) : 0
-  const bidTeamId = pendingBid || activeTeamId
+  const lastChance = auction?.pass === 2
+  // null: you haven't decided on this team yet. 0: you passed. Otherwise your sealed bid.
+  const myBid = auction?.myBid ?? null
 
   const myTeamIds = myPlayer?.teams?.map(t => t.teamId) || []
   const opponentTeamIds = opponent?.teams?.map(t => t.teamId) || []
@@ -91,29 +101,25 @@ export default function AuctionPage() {
 
   const bothPlayersReady = session.players?.length === 2
   const auctionComplete = auction?.status === 'completed' || (myPlayer?.teams?.length >= MAX_TEAMS && (opponent?.teams?.length >= MAX_TEAMS))
-  const isRunning = !pendingBid && auction?.status === 'running' && !!activeTeamId
+  const isRunning = auction?.status === 'running' && !!activeTeamId
   // Set when one squad filled up first and the server handed the rest out at base price.
   const autoReceiver = session.players?.find(p => p.teams?.some(t => t.autoAssigned))
   const autoTeams = autoReceiver?.teams?.filter(t => t.autoAssigned) || []
   const fullPlayer = autoReceiver && session.players?.find(p => p.id !== autoReceiver.id)
+  const opponentName = opponent?.username || 'Your opponent'
 
   const title = !bothPlayersReady ? 'Waiting for your opponent'
     : auctionComplete ? 'Auction complete'
     : !myPlayer?.homeTeam ? 'Pick your home team'
-    : pendingBid ? 'Bidding war'
+    : lastChance ? 'Last-chance round'
     : 'Auction'
 
   const handleHomeTeam = async (teamId) => {
     setLoading(`home_${teamId}`)
     try {
-      const result = await selectHomeTeam(session.session.id, teamId)
+      await selectHomeTeam(session.session.id, teamId)
       await refreshUser()
-      if (result.conflict) {
-        setShowBidModal(true)
-        addNotification(`You both want ${getTeam(teamId).name}. Place a bid.`, 'warning')
-      } else {
-        addNotification(`${getTeam(teamId).name} is your home team`, 'success')
-      }
+      addNotification(`${getTeam(teamId).name} is your home team`, 'success')
     } catch (err) {
       addNotification(err.response?.data?.error || "Couldn't pick that home team", 'danger')
     } finally { setLoading('') }
@@ -121,28 +127,30 @@ export default function AuctionPage() {
 
   const handleBid = async () => {
     setBidError('')
-    if (!bidTeamId) { setBidError('No team is up for bidding right now.'); return }
-    const amount = parseInt(bidAmounts[bidTeamId] || 0)
+    if (!activeTeamId) { setBidError('No team is up for bidding right now.'); return }
+    const amount = parseInt(bidAmounts[activeTeamId] || 0)
     if (!amount || amount < 1) { setBidError('Enter a whole number of credits.'); return }
     if (amount > myCredits) { setBidError(`You only have ${myCredits} credits.`); return }
     setLoading('bid')
     try {
-      const result = await placeBid(session.session.id, bidTeamId, amount)
+      const result = await placeBid(session.session.id, activeTeamId, amount)
       await refreshUser()
-      if (pendingBid && result.resolved) {
-        if (result.resolved.tie) {
-          addNotification('Same bid from both of you. Bid again.', 'warning')
-        } else {
-          addNotification(`${result.resolved.winnerName} won the bid for ${result.resolved.amount} credits`, 'success')
-          setShowBidModal(false)
-          setBidAmounts({})
-        }
-      } else {
-        addNotification(`Bid of ${amount} placed`, 'info')
-        setShowBidModal(false)
-      }
+      if (!result.roundEnded) addNotification(`Bid of ${amount} placed`, 'info')
+      setShowBidModal(false)
     } catch (err) {
       setBidError(err.response?.data?.error || "Your bid didn't go through.")
+    } finally { setLoading('') }
+  }
+
+  const handlePass = async () => {
+    if (!activeTeamId) return
+    setLoading('pass')
+    try {
+      const result = await passTeam(session.session.id, activeTeamId)
+      if (!result.roundEnded) addNotification(`You passed on ${getTeam(activeTeamId).short}`, 'info')
+      setShowBidModal(false)
+    } catch (err) {
+      addNotification(err.response?.data?.error || "Couldn't pass on that team", 'danger')
     } finally { setLoading('') }
   }
 
@@ -156,15 +164,19 @@ export default function AuctionPage() {
     } finally { setLoading('') }
   }
 
-  const quickBids = bidTeamId
-    ? [...new Set([getTeam(bidTeamId).basePrice, getTeam(bidTeamId).basePrice + 5, getTeam(bidTeamId).basePrice + 10, myCredits])]
+  const quickBids = activeTeamId
+    ? [...new Set([getTeam(activeTeamId).basePrice, getTeam(activeTeamId).basePrice + 5, getTeam(activeTeamId).basePrice + 10, myCredits])]
         .filter(v => v >= 1 && v <= myCredits)
     : []
+
+  const decisionText = myBid === null ? null
+    : myBid === 0 ? `You passed. Waiting for ${opponentName}.`
+    : `Your bid: ${myBid} credits. You can change it until the round ends.`
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-8 fade-in">
       <PageHeader
-        eyebrow={`Game ${session.session.inviteCode} · auction`}
+        eyebrow={vsComputer ? `Against the computer · ${difficultyLabel} · auction` : `Game ${session.session.inviteCode} · auction`}
         title={title}
         actions={auctionComplete && (
           <button className="btn-primary py-3 px-5" onClick={handleFinalize} disabled={loading === 'finalize'}>
@@ -175,10 +187,14 @@ export default function AuctionPage() {
         {!bothPlayersReady
           ? 'Send your opponent the code below. The auction starts when they join.'
           : auctionComplete
-            ? 'Bidding is over. Either of you can start the season.'
+            ? (vsComputer ? 'Bidding is over. Start the season when you are ready.' : 'Bidding is over. Either of you can start the season.')
           : !myPlayer?.homeTeam
-            ? 'Pick one team for free before the bidding starts. First come, first served: a team your opponent already took is off the table.'
-            : `Teams come up one at a time for ${roundSeconds} seconds. Both of you bid in secret; the highest bid wins.`}
+            ? (vsComputer
+                ? 'Pick one team for free before the bidding starts. The computer picks its own straight after you.'
+                : 'Pick one team for free before the bidding starts. First come, first served: a team your opponent already took is off the table.')
+          : lastChance
+            ? 'These teams got no bids the first time round. This is their last chance; anything still unsold stays unsold.'
+            : `Teams come up one at a time. Bid in secret or pass. The round ends when you have both decided, or after ${roundSeconds} seconds. Highest bid wins.`}
       </PageHeader>
 
       {!bothPlayersReady && <div className="max-w-md mb-8"><InviteCodeBox code={session.session.inviteCode} /></div>}
@@ -196,27 +212,13 @@ export default function AuctionPage() {
       )}
 
       {/* On the block */}
-      {pendingBid && (
-        <section className="card border-accent/50 p-5 mb-8 flex flex-wrap items-center gap-5" aria-label="Bidding war">
-          <TeamChip teamId={pendingBid} size="lg" />
-          <div className="flex-1 min-w-[12rem]">
-            <div className="eyebrow text-accent">Bidding war</div>
-            <div className="display text-2xl">{getTeam(pendingBid).name}</div>
-            <p className="text-sm text-ink-2">You both picked it as your home team. The higher bid gets it.</p>
-          </div>
-          <button className="btn-primary py-3 px-5" onClick={() => setShowBidModal(true)}>
-            <Gavel size={18} aria-hidden="true" />Place bid
-          </button>
-        </section>
-      )}
-
       {isRunning && (
         <section className="card p-5 mb-8" aria-label="Team up for auction">
           <div className="flex flex-wrap items-center gap-5">
             <TeamChip teamId={activeTeamId} size="lg" />
             <div className="flex-1 min-w-[12rem]">
               <div className="flex items-center gap-2 eyebrow">
-                <span className="live-dot w-2 h-2 rounded-full bg-accent" aria-hidden="true" />On the block
+                <span className="live-dot w-2 h-2 rounded-full bg-accent" aria-hidden="true" />{lastChance ? 'Last chance' : 'On the block'}
               </div>
               <div className="display text-2xl">{getTeam(activeTeamId).name}</div>
               <p className="text-sm text-ink-2">Base price {getTeam(activeTeamId).basePrice} credits</p>
@@ -225,10 +227,22 @@ export default function AuctionPage() {
               <div className="eyebrow">Time left</div>
               <div className={`score text-5xl ${secondsLeft <= 5 ? 'text-accent' : ''}`} aria-live="off">{secondsLeft}<span className="text-2xl text-muted">s</span></div>
             </div>
-            <button className="btn-primary py-3 px-5 w-full sm:w-auto" onClick={() => setShowBidModal(true)} disabled={squadFull}>
-              <Gavel size={18} aria-hidden="true" />{squadFull ? 'Your squad is full' : 'Place bid'}
-            </button>
+            <div className="flex gap-2 w-full sm:w-auto">
+              {squadFull ? (
+                <button className="btn-primary py-3 px-5 flex-1" disabled>Your squad is full</button>
+              ) : (
+                <>
+                  <button className="btn-secondary py-3 px-4 flex-1 sm:flex-none" onClick={handlePass} disabled={loading === 'pass' || myBid === 0}>
+                    {loading === 'pass' ? <Spinner size="sm" label="Passing" /> : <><SkipForward size={18} aria-hidden="true" />Pass</>}
+                  </button>
+                  <button className="btn-primary py-3 px-5 flex-1 sm:flex-none" onClick={() => setShowBidModal(true)}>
+                    <Gavel size={18} aria-hidden="true" />{myBid > 0 ? 'Change bid' : 'Place bid'}
+                  </button>
+                </>
+              )}
+            </div>
           </div>
+          {decisionText && <p className="text-sm text-ink-2 mt-4" role="status">{decisionText}</p>}
           <div className="h-1 bg-inset rounded-full mt-5 overflow-hidden" aria-hidden="true">
             <div className="h-full bg-accent transition-[width] duration-1000 ease-linear" style={{ width: `${(secondsLeft / roundSeconds) * 100}%` }} />
           </div>
@@ -243,6 +257,7 @@ export default function AuctionPage() {
           )
           const isMe = p.id === user?.id
           const credits = p.credits ?? STARTING_CREDITS
+          const role = isMe ? 'You' : p.isComputer ? `Computer · ${difficultyLabel}` : 'Opponent'
           return (
             <section key={p.id} className="card p-5" aria-label={isMe ? 'Your squad' : `${p.username}'s squad`}>
               <div className="flex items-center justify-between gap-3 mb-4">
@@ -250,7 +265,7 @@ export default function AuctionPage() {
                   <Avatar name={p.username} highlight={isMe} />
                   <div className="min-w-0">
                     <div className="font-medium truncate">{p.username}</div>
-                    <div className="eyebrow">{isMe ? 'You' : 'Opponent'} · {p.teams?.length || 0} of {MAX_TEAMS} teams</div>
+                    <div className="eyebrow">{role} · {p.teams?.length || 0} of {MAX_TEAMS} teams</div>
                   </div>
                 </div>
                 <div className="text-right">
@@ -295,12 +310,13 @@ export default function AuctionPage() {
               {ownedByMe ? <span className="tag-win">Yours</span>
                 : ownedByOpp ? <span className="tag-neutral">{opponent?.username}</span>
                 : isLoading ? <Spinner size="sm" />
-                : bothPlayersReady && !myPlayer?.homeTeam && !pendingBid ? (
+                : bothPlayersReady && !myPlayer?.homeTeam ? (
                   <button className="btn-secondary btn-sm" onClick={() => handleHomeTeam(team.id)}>
                     <Home size={14} aria-hidden="true" />Pick as home
                   </button>
                 )
                 : isActive ? <span className="tag-accent">On the block</span>
+                : auctionComplete ? <span className="text-xs text-muted">Unsold</span>
                 : <span className="text-xs text-muted">Waiting</span>}
             </li>
           )
@@ -321,15 +337,15 @@ export default function AuctionPage() {
         </section>
       )}
 
-      <Modal open={showBidModal && !!bidTeamId} onClose={() => setShowBidModal(false)} title={`Bid for ${getTeam(bidTeamId || '').short}`}>
-        {bidTeamId && (
+      <Modal open={showBidModal && !!activeTeamId} onClose={() => setShowBidModal(false)} title={`Bid for ${getTeam(activeTeamId || '').short}`}>
+        {activeTeamId && (
           <form onSubmit={e => { e.preventDefault(); handleBid() }}>
             <div className="flex items-center gap-4 mb-5">
-              <TeamChip teamId={bidTeamId} size="lg" />
+              <TeamChip teamId={activeTeamId} size="lg" />
               <div className="text-sm">
-                <div className="font-medium text-base">{getTeam(bidTeamId).name}</div>
-                <div className="text-ink-2">Base {getTeam(bidTeamId).basePrice} · you have {myCredits} credits</div>
-                {!pendingBid && roundEndsAt && <div className="text-accent">{secondsLeft} seconds left</div>}
+                <div className="font-medium text-base">{getTeam(activeTeamId).name}</div>
+                <div className="text-ink-2">Base {getTeam(activeTeamId).basePrice} · you have {myCredits} credits</div>
+                {roundEndsAt && <div className="text-accent">{secondsLeft} seconds left</div>}
               </div>
             </div>
 
@@ -343,19 +359,21 @@ export default function AuctionPage() {
               inputMode="numeric"
               min={1}
               max={myCredits}
-              value={bidAmounts[bidTeamId] || ''}
-              onChange={e => setBidAmounts(p => ({ ...p, [bidTeamId]: e.target.value }))}
+              value={bidAmounts[activeTeamId] || ''}
+              onChange={e => setBidAmounts(p => ({ ...p, [activeTeamId]: e.target.value }))}
               autoFocus
             />
             <div className="flex flex-wrap gap-2 mt-2" aria-label="Quick amounts">
               {quickBids.map(v => (
-                <button type="button" key={v} className="btn-secondary btn-sm score" onClick={() => setBidAmounts(p => ({ ...p, [bidTeamId]: String(v) }))}>
+                <button type="button" key={v} className="btn-secondary btn-sm score" onClick={() => setBidAmounts(p => ({ ...p, [activeTeamId]: String(v) }))}>
                   {v === myCredits ? `All ${v}` : v}
                 </button>
               ))}
             </div>
 
-            <p className="text-sm text-ink-2 my-5">Your opponent can't see your bid. Highest bid when the timer ends wins; you only pay if you win.</p>
+            <p className="text-sm text-ink-2 my-5">
+              {opponentName} can't see your bid. Highest bid wins when you have both decided or the timer ends; you only pay if you win.
+            </p>
 
             <div className="flex gap-3">
               <button type="button" className="btn-secondary flex-1 py-3" onClick={() => setShowBidModal(false)}>Cancel</button>

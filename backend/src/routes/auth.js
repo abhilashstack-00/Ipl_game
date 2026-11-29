@@ -82,7 +82,8 @@ router.post('/login', loginPerIp, loginPerAccount, async (req, res) => {
     }
 
     const user = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
-    if (!user) return res.status(401).json({ error: 'Invalid credentials' });
+    // Computer opponents have no usable password and can never log in.
+    if (!user || user.role === 'bot') return res.status(401).json({ error: 'Invalid credentials' });
 
     const valid = await bcrypt.compare(password, user.password_hash);
     if (!valid) return res.status(401).json({ error: 'Invalid credentials' });

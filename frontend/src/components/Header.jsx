@@ -47,7 +47,12 @@ export default function Header() {
   }
 
   const handleLeave = async () => {
-    if (!window.confirm('Leave this game? It ends the game for both players.')) return
+    // What happens depends on the game; the server applies the same rules.
+    const message = session?.session?.vsComputer ? 'Leave this game against the computer? It ends the game.'
+      : status !== 'active' ? "Leave this game? The season hasn't started, so it ends the game for both of you."
+      : opponent?.left ? 'Leave this game? Your opponent has already left, so this ends it.'
+      : `Leave this game? You stop playing, but your teams stay in play so ${opponent?.username || 'your opponent'} keeps scoring.`
+    if (!window.confirm(message)) return
     try {
       await leaveSession()
       navigate('/lobby')

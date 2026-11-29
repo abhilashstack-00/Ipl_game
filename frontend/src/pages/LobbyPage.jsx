@@ -1,27 +1,48 @@
 import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { LogIn, Plus } from 'lucide-react'
+import { Cpu, LogIn, Plus } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useGame } from '../context/GameContext'
 import { InviteCodeBox, Alert, Spinner, PageHeader, SectionHeading } from '../components/UI'
 
 const STEPS = [
-  ['Start a game', 'Create a game and send the invite code to your opponent, or join theirs.'],
+  ['Start a game', 'Play the computer, or create a game and send the invite code to a friend.'],
   ['Pick a home team', 'Each of you takes one team for free. First come, first served.'],
-  ['Auction', 'The other teams come up one at a time for 20 seconds. Highest bid wins. 100 credits, five teams each. Once one of you has five, the rest go to the other at base price.'],
+  ['Auction', 'The other teams come up one at a time. Bid in secret or pass; the round ends after 20 seconds or as soon as you have both decided. Highest bid wins. 100 credits, five teams each. Teams nobody bid on get one more chance at the end, and once one of you has five, the rest go to the other at base price.'],
   ['Play the season', 'Points come from the real IPL results whenever your teams play theirs.'],
+]
+
+const DIFFICULTIES = [
+  ['easy', 'Easy', 'Bids low and often lets teams go.'],
+  ['normal', 'Normal', 'Bids sensibly, with some surprises.'],
+  ['hard', 'Hard', 'Goes after the strong teams and spends everything.'],
 ]
 
 export default function LobbyPage() {
   const { user } = useAuth()
-  const { session, createSession, joinSession, loading } = useGame()
+  const { session, createSession, createComputerSession, joinSession, loading } = useGame()
   const navigate = useNavigate()
   const [inviteInput, setInviteInput] = useState('')
   const [joinError, setJoinError] = useState('')
   const [createError, setCreateError] = useState('')
   const [creating, setCreating] = useState(false)
   const [joining, setJoining] = useState(false)
+  const [difficulty, setDifficulty] = useState('normal')
+  const [startingCpu, setStartingCpu] = useState(false)
+  const [cpuError, setCpuError] = useState('')
   const waitingForOpponent = session?.session?.status === 'waiting'
+
+  const handleComputer = async () => {
+    setCpuError('')
+    setStartingCpu(true)
+    try {
+      const s = await createComputerSession(difficulty)
+      if (s?.session?.status === 'active') navigate('/game/dashboard')
+      else navigate('/auction')
+    } catch (err) {
+      setCpuError(err.response?.data?.error || "Couldn't start a game. Try again.")
+    } finally { setStartingCpu(false) }
+  }
 
   // Already in a game: go to the right screen.
   React.useEffect(() => {
@@ -68,7 +89,7 @@ export default function LobbyPage() {
       <PageHeader eyebrow={`Signed in as ${user?.username}`} title={waitingForOpponent ? 'Waiting for your opponent' : 'Start a game'}>
         {waitingForOpponent
           ? 'Send this code to your opponent. The auction starts as soon as they join.'
-          : 'A game is you against one friend for the whole IPL season.'}
+          : 'A game is you against a friend, or the computer, for the whole IPL season.'}
       </PageHeader>
 
       {waitingForOpponent ? (
@@ -81,9 +102,41 @@ export default function LobbyPage() {
         </div>
       ) : (
         <div className="grid md:grid-cols-2 gap-4">
+          <section className="card p-6 md:col-span-2" aria-labelledby="cpu-heading">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="max-w-md">
+                <h2 id="cpu-heading" className="display text-2xl flex items-center gap-2">
+                  <Cpu size={22} className="text-accent" aria-hidden="true" />Play the computer
+                </h2>
+                <p className="text-sm text-ink-2 mt-2">No opponent needed. The computer bids in secret, like a real player, and its teams score from the same real results.</p>
+              </div>
+              <div className="w-full sm:w-auto">
+                <div role="radiogroup" aria-label="Difficulty" className="grid grid-cols-3 gap-1 p-1 bg-inset rounded-card">
+                  {DIFFICULTIES.map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      role="radio"
+                      aria-checked={difficulty === value}
+                      onClick={() => setDifficulty(value)}
+                      className={`px-4 py-2 text-sm rounded border transition-colors ${difficulty === value ? 'bg-surface border-line text-ink font-medium' : 'border-transparent text-muted hover:text-ink'}`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-xs text-muted mt-2" aria-live="polite">{DIFFICULTIES.find(([v]) => v === difficulty)[2]}</p>
+              </div>
+            </div>
+            {cpuError && <Alert type="danger" className="mt-4">{cpuError}</Alert>}
+            <button className="btn-primary w-full sm:w-auto px-6 py-3 mt-5" onClick={handleComputer} disabled={startingCpu}>
+              {startingCpu ? <Spinner size="sm" label="Starting game" /> : <><Cpu size={18} aria-hidden="true" />Start against the computer</>}
+            </button>
+          </section>
+
           <section className="card p-6 flex flex-col" aria-labelledby="create-heading">
-            <h2 id="create-heading" className="display text-2xl">New game</h2>
-            <p className="text-sm text-ink-2 mt-2 mb-5 flex-1">You get an invite code to send to your opponent.</p>
+            <h2 id="create-heading" className="display text-2xl">Play a friend</h2>
+            <p className="text-sm text-ink-2 mt-2 mb-5 flex-1">You get an invite code to send to your friend.</p>
             {createError && <Alert type="danger" className="mb-4">{createError}</Alert>}
             <button className="btn-primary w-full py-3" onClick={handleCreate} disabled={creating}>
               {creating ? <Spinner size="sm" label="Creating game" /> : <><Plus size={18} aria-hidden="true" />Create game</>}
@@ -92,7 +145,7 @@ export default function LobbyPage() {
 
           <section className="card p-6 flex flex-col" aria-labelledby="join-heading">
             <h2 id="join-heading" className="display text-2xl">Join a game</h2>
-            <p className="text-sm text-ink-2 mt-2 mb-5 flex-1">Enter the 6-character code your opponent sent you.</p>
+            <p className="text-sm text-ink-2 mt-2 mb-5 flex-1">Enter the 6-character code your friend sent you.</p>
             {joinError && <Alert type="danger" className="mb-4">{joinError}</Alert>}
             <form onSubmit={handleJoin} className="flex gap-2">
               <label htmlFor="invite" className="sr-only">Invite code</label>

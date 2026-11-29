@@ -32,7 +32,9 @@ function verifyTokenAndLoadUser(token) {
   }
   if (!decoded || typeof decoded.id !== 'string') return null;
   const user = db.prepare('SELECT id, username, role FROM users WHERE id = ?').get(decoded.id);
-  return user || null;
+  // Computer opponents ('bot') are played by the server only; no token may ever act as one.
+  if (!user || user.role === 'bot') return null;
+  return user;
 }
 
 function authMiddleware(req, res, next) {

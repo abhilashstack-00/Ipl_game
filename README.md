@@ -1,6 +1,6 @@
 # Strategy Arena
 
-A two-player IPL strategy game. Two managers auction the ten IPL teams with virtual credits, then score points all season from the real match results. No real money is involved.
+A two-player IPL strategy game. Two managers, you and a friend or you and the computer, auction the ten IPL teams with virtual credits, then score points all season from the real match results. No real money is involved.
 
 Play it at **https://abhilashstack-00.github.io/Ipl_game/**
 
@@ -10,13 +10,17 @@ The site has a light theme ("scorebook") and a dark theme ("floodlight"); switch
 
 ## How to play
 
-1. **Start a game.** One player creates a game and sends the 6-character invite code; the other joins with it.
-2. **Pick a home team.** Each player takes one team for free. First come, first served: once a team is taken, the other player picks a different one.
-3. **Auction.** The remaining teams come up one at a time for 20 seconds each. Both players bid in secret; the highest bid wins and only the winner pays. Everyone starts with 100 credits and can own up to 5 teams.
-   - A team nobody bids on is skipped.
+1. **Start a game.**
+   - **Play the computer:** choose Easy, Normal or Hard and start. No opponent needed.
+   - **Play a friend:** one player creates a game and sends the 6-character invite code; the other joins with it.
+2. **Pick a home team.** Each player takes one team for free. First come, first served: once a team is taken, the other player picks a different one. The computer picks right after you.
+3. **Auction.** The remaining teams come up one at a time. Bid in secret or **pass**; the highest bid wins and only the winner pays. Everyone starts with 100 credits and can own up to 5 teams.
+   - A round ends after 20 seconds, or as soon as both of you have decided. Against the computer that's the moment you decide, because the computer bids instantly.
+   - A team nobody bids on is skipped, then gets **one last chance** after the other teams.
    - **As soon as one player has 5 teams, bidding ends.** Every unsold team goes to the other player at its base price. If they can't afford it all, their credits stop at 0.
-4. **Start the season.** Either player clicks **Start the season** once the auction is complete.
+4. **Start the season.** Click **Start the season** once the auction is complete.
 5. **Score.** Whenever one of your teams plays one of your opponent's teams (a *contest*), the real result decides the points. Results come in automatically; nobody enters them by hand except the site admin as a fallback.
+6. **Leaving.** Leave a season early and your teams stay in play, so your friend keeps their game and keeps scoring. Leaving before the season starts, or leaving a game against the computer, ends that game.
 
 | Result | Points |
 |---|---|
@@ -24,7 +28,7 @@ The site has a light theme ("scorebook") and a dark theme ("floodlight"); switch
 | Tie or no result | +1 each |
 | Your team loses | 0 |
 
-**When you own both teams in a match:** pick which side you play (the **Play as** buttons on the Dashboard or Fixtures page) before match day. Your opponent gets the other side. If no side is picked by match day, the match doesn't score.
+**When you own both teams in a match:** pick which side you play (the **Play as** buttons on the Dashboard or Fixtures page) before match day. Your opponent gets the other side. If no side is picked by match day, the match doesn't score. The computer, and a player who has left, always pick the stronger team.
 
 **Base prices**
 
@@ -171,6 +175,7 @@ backend/
     routes/game.js          /api/game/* (auction, matches, results, admin)
     services/liveScores.js  CricAPI client
     services/adminBootstrap.js  ADMIN_USERNAMES
+    services/computerPlayer.js  how the computer opponent bids and picks
     server.js               Express, CORS, Socket.IO
   test/                     unit tests (node:test), run with npm test
 frontend/
@@ -204,12 +209,14 @@ All game routes need `Authorization: Bearer <token>`. Routes that take a `sessio
 
 | Method | Route | What it does |
 |---|---|---|
-| POST | `/api/game/session` | Create a game |
+| POST | `/api/game/session` | Create a game against a friend |
+| POST | `/api/game/session/computer` | Create a game against the computer (`difficulty`: `easy`, `normal` or `hard`) |
 | POST | `/api/game/session/join` | Join with an invite code |
 | GET | `/api/game/session` | Your current game |
-| POST | `/api/game/session/leave` | Leave (ends the game for both players) |
+| POST | `/api/game/session/leave` | Leave (during a season only you leave; otherwise the game ends) |
 | POST | `/api/game/home-team` | Pick your free home team |
-| POST | `/api/game/bid` | Bid on the team being auctioned |
+| POST | `/api/game/bid` | Bid on the team being auctioned (1-100 credits) |
+| POST | `/api/game/pass` | Pass on the team being auctioned |
 | POST | `/api/game/finalize-auction` | Start the season |
 | GET | `/api/game/matches/:sessionId` | Fixtures with owners and results (applies any new official results) |
 | POST | `/api/game/match-choice` | Pick your side when you own both teams |
@@ -230,7 +237,7 @@ Connect with the token: `io(url, { auth: { token } })`. Clients can only join or
 | `join-session` | client to server | Subscribe to your game (`{ sessionId }`) |
 | `leave-session` | client to server | Unsubscribe |
 | `join-error` | server to client | Join refused |
-| `auction-update` | server to client | Home team picked, bid placed |
+| `auction-update` | server to client | Home team picked, a player made their call (bid or pass, deliberately not saying which) |
 | `match-result` | server to client | Points awarded for a match |
 | `state-update` | server to client | Something changed; refetch |
 | `player-joined`, `player-disconnected` | server to client | Opponent presence |
@@ -241,9 +248,7 @@ Connect with the token: `io(url, { auth: { token } })`. Clients can only join or
 
 - Accounts and games are wiped whenever the Render server restarts (free tier). Moving to a hosted database such as Turso would fix it.
 - The built-in schedule covers 30 matches up to 20 April 2026; later fixtures come only from the live feed.
-- Points are also added to each account's lifetime total. The site shows per-game scores, but those lifetime totals mix games.
-- If neither player reaches 5 teams, the auction ends after one pass with some teams unsold.
-- The code has a "bidding war" for when both players want the same home team, but it can't trigger: the first pick is assigned straight away.
-- Leaving a game ends it for both players.
+- If teams are still unsold after the last-chance round, they stay unsold and nobody scores from their matches.
+- One game at a time per player.
 
 For the security model and its assumptions, see [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md).
