@@ -8,7 +8,7 @@ import { InviteCodeBox, Alert, Spinner, PageHeader, SectionHeading } from '../co
 const STEPS = [
   ['Start a game', 'Play the computer, or create a game and send the invite code to a friend.'],
   ['Pick a home team', 'Each of you takes one team for free. First come, first served.'],
-  ['Auction', 'The other teams come up one at a time. Bid in secret or pass; the round ends after 20 seconds or as soon as you have both decided. Highest bid wins. 100 credits, five teams each. Teams nobody bid on get one more chance at the end, and once one of you has five, the rest go to the other at base price.'],
+  ['Auction', 'The other teams come up one at a time and you both see every bid. Beat the highest bid to take the lead; each new bid gives the other side 10 seconds to answer. Pass to drop out. 100 credits, five teams each. Teams nobody bid on get one more chance at the end, and once one of you has five, the rest go to the other at base price.'],
   ['Play the season', 'Points come from the real IPL results whenever your teams play theirs.'],
 ]
 
@@ -108,7 +108,7 @@ export default function LobbyPage() {
                 <h2 id="cpu-heading" className="display text-2xl flex items-center gap-2">
                   <Cpu size={22} className="text-accent" aria-hidden="true" />Play the computer
                 </h2>
-                <p className="text-sm text-ink-2 mt-2">No opponent needed. The computer bids in secret, like a real player, and its teams score from the same real results.</p>
+                <p className="text-sm text-ink-2 mt-2">No opponent needed. The computer bids against you live, with a limit you can't see, and its teams score from the same real results.</p>
               </div>
               <div className="w-full sm:w-auto">
                 <div role="radiogroup" aria-label="Difficulty" className="grid grid-cols-3 gap-1 p-1 bg-inset rounded-card">

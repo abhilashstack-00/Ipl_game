@@ -91,8 +91,12 @@ export default function AuctionPage() {
   const roundEndsAt = auction?.roundEndsAt || null
   const secondsLeft = roundEndsAt ? Math.max(0, roundEndsAt - nowTs) : 0
   const lastChance = auction?.pass === 2
-  // null: you haven't decided on this team yet. 0: you passed. Otherwise your sealed bid.
-  const myBid = auction?.myBid ?? null
+  // Bidding is open: everyone sees the highest bid and who has passed.
+  const highBid = auction?.highBid || null
+  const iLead = !!highBid && highBid.userId === user?.id
+  const iPassed = !!auction?.passed?.includes(user?.id)
+  const opponentPassed = !!opponent && !!auction?.passed?.includes(opponent.id)
+  const minBid = highBid ? highBid.amount + 1 : 1
 
   const myTeamIds = myPlayer?.teams?.map(t => t.teamId) || []
   const opponentTeamIds = opponent?.teams?.map(t => t.teamId) || []
@@ -125,29 +129,33 @@ export default function AuctionPage() {
     } finally { setLoading('') }
   }
 
-  const handleBid = async () => {
+  // Used by the quick-raise buttons (fromModal = false) and the "Other amount" dialog.
+  const submitBid = async (amount, fromModal = false) => {
     setBidError('')
     if (!activeTeamId) { setBidError('No team is up for bidding right now.'); return }
-    const amount = parseInt(bidAmounts[activeTeamId] || 0)
-    if (!amount || amount < 1) { setBidError('Enter a whole number of credits.'); return }
+    if (!amount || amount < minBid) { setBidError(highBid ? `Bid more than ${highBid.amount}.` : 'Enter a whole number of credits.'); return }
     if (amount > myCredits) { setBidError(`You only have ${myCredits} credits.`); return }
-    setLoading('bid')
+    setLoading(fromModal ? 'bid' : `bid_${amount}`)
     try {
-      const result = await placeBid(session.session.id, activeTeamId, amount)
+      await placeBid(session.session.id, activeTeamId, amount)
       await refreshUser()
-      if (!result.roundEnded) addNotification(`Bid of ${amount} placed`, 'info')
       setShowBidModal(false)
     } catch (err) {
-      setBidError(err.response?.data?.error || "Your bid didn't go through.")
+      const message = err.response?.data?.error || "Your bid didn't go through."
+      if (fromModal) setBidError(message)
+      else addNotification(message, 'danger')
+      // Someone may have bid at the same moment: show the latest highest bid.
+      fetchSession()
     } finally { setLoading('') }
   }
+
+  const handleBid = () => submitBid(parseInt(bidAmounts[activeTeamId] || 0), true)
 
   const handlePass = async () => {
     if (!activeTeamId) return
     setLoading('pass')
     try {
-      const result = await passTeam(session.session.id, activeTeamId)
-      if (!result.roundEnded) addNotification(`You passed on ${getTeam(activeTeamId).short}`, 'info')
+      await passTeam(session.session.id, activeTeamId)
       setShowBidModal(false)
     } catch (err) {
       addNotification(err.response?.data?.error || "Couldn't pass on that team", 'danger')
@@ -164,15 +172,12 @@ export default function AuctionPage() {
     } finally { setLoading('') }
   }
 
+  // One-tap amounts: small raises over the highest bid, or around base price to open.
+  const base = activeTeamId ? getTeam(activeTeamId).basePrice : 0
   const quickBids = activeTeamId
-    ? [...new Set([getTeam(activeTeamId).basePrice, getTeam(activeTeamId).basePrice + 5, getTeam(activeTeamId).basePrice + 10, myCredits])]
-        .filter(v => v >= 1 && v <= myCredits)
+    ? [...new Set(highBid ? [minBid, minBid + 1, minBid + 4] : [Math.max(1, base - 5), base, base + 5])]
+        .filter(v => v >= minBid && v <= myCredits)
     : []
-
-  const decisionText = myBid === null ? null
-    : myBid === 0 ? `You passed. Waiting for ${opponentName}.`
-    : `Your bid: ${myBid} credits. You can change it until the round ends.`
-
   return (
     <div className="max-w-6xl mx-auto px-4 py-8 fade-in">
       <PageHeader
@@ -194,7 +199,7 @@ export default function AuctionPage() {
                 : 'Pick one team for free before the bidding starts. First come, first served: a team your opponent already took is off the table.')
           : lastChance
             ? 'These teams got no bids the first time round. This is their last chance; anything still unsold stays unsold.'
-            : `Teams come up one at a time. Bid in secret or pass. The round ends when you have both decided, or after ${roundSeconds} seconds. Highest bid wins.`}
+            : `Teams come up one at a time and you both see every bid. Beat the highest bid to take the lead; each new bid gives the other side ${auction?.extensionSeconds || 10} seconds to answer. Pass to drop out. When the clock runs out, the highest bid wins.`}
       </PageHeader>
 
       {!bothPlayersReady && <div className="max-w-md mb-8"><InviteCodeBox code={session.session.inviteCode} /></div>}
@@ -227,24 +232,45 @@ export default function AuctionPage() {
               <div className="eyebrow">Time left</div>
               <div className={`score text-5xl ${secondsLeft <= 5 ? 'text-accent' : ''}`} aria-live="off">{secondsLeft}<span className="text-2xl text-muted">s</span></div>
             </div>
-            <div className="flex gap-2 w-full sm:w-auto">
-              {squadFull ? (
-                <button className="btn-primary py-3 px-5 flex-1" disabled>Your squad is full</button>
+          </div>
+
+          <div className="mt-5 pt-4 border-t border-line flex flex-wrap items-end justify-between gap-4">
+            <div aria-live="polite">
+              <div className="eyebrow">Highest bid</div>
+              {highBid ? (
+                <div className="flex items-baseline gap-2">
+                  <span className="score text-4xl">{highBid.amount}</span>
+                  <span className={iLead ? 'font-medium text-win' : 'text-ink-2'}>{iLead ? 'You' : highBid.username}</span>
+                </div>
               ) : (
-                <>
-                  <button className="btn-secondary py-3 px-4 flex-1 sm:flex-none" onClick={handlePass} disabled={loading === 'pass' || myBid === 0}>
-                    {loading === 'pass' ? <Spinner size="sm" label="Passing" /> : <><SkipForward size={18} aria-hidden="true" />Pass</>}
-                  </button>
-                  <button className="btn-primary py-3 px-5 flex-1 sm:flex-none" onClick={() => setShowBidModal(true)}>
-                    <Gavel size={18} aria-hidden="true" />{myBid > 0 ? 'Change bid' : 'Place bid'}
-                  </button>
-                </>
+                <div className="text-ink-2 py-2">No bids yet</div>
               )}
+              {opponentPassed && <div className="text-sm text-muted mt-1">{opponentName} passed</div>}
+            </div>
+
+            <div className="flex flex-wrap gap-2 w-full sm:w-auto sm:justify-end" role="group" aria-label="Your move">
+              {squadFull ? <span className="text-sm text-muted">Your squad is full</span>
+                : iPassed ? <span className="text-sm text-muted">You passed on this team</span>
+                : iLead ? <span className="text-sm text-ink-2">You're winning. {opponentPassed ? 'It is yours.' : `${opponentName} can still beat it.`}</span>
+                : (
+                  <>
+                    {quickBids.map(v => (
+                      <button key={v} className="btn-primary py-2.5 px-4 score text-lg flex-1 sm:flex-none" onClick={() => submitBid(v)} disabled={!!loading} aria-label={`Bid ${v} credits`}>
+                        {loading === `bid_${v}` ? <Spinner size="sm" label="Bidding" /> : v}
+                      </button>
+                    ))}
+                    <button className="btn-secondary py-2.5 px-4 flex-1 sm:flex-none whitespace-nowrap" onClick={() => setShowBidModal(true)} disabled={!!loading}>
+                      <Gavel size={18} aria-hidden="true" />Other amount
+                    </button>
+                    <button className="btn-ghost py-2.5 px-4 flex-1 sm:flex-none whitespace-nowrap" onClick={handlePass} disabled={!!loading}>
+                      {loading === 'pass' ? <Spinner size="sm" label="Passing" /> : <><SkipForward size={18} aria-hidden="true" />Pass</>}
+                    </button>
+                  </>
+                )}
             </div>
           </div>
-          {decisionText && <p className="text-sm text-ink-2 mt-4" role="status">{decisionText}</p>}
           <div className="h-1 bg-inset rounded-full mt-5 overflow-hidden" aria-hidden="true">
-            <div className="h-full bg-accent transition-[width] duration-1000 ease-linear" style={{ width: `${(secondsLeft / roundSeconds) * 100}%` }} />
+            <div className="h-full bg-accent transition-[width] duration-1000 ease-linear" style={{ width: `${(secondsLeft / Math.max(roundSeconds, secondsLeft, 1)) * 100}%` }} />
           </div>
         </section>
       )}
@@ -344,7 +370,9 @@ export default function AuctionPage() {
               <TeamChip teamId={activeTeamId} size="lg" />
               <div className="text-sm">
                 <div className="font-medium text-base">{getTeam(activeTeamId).name}</div>
-                <div className="text-ink-2">Base {getTeam(activeTeamId).basePrice} · you have {myCredits} credits</div>
+                <div className="text-ink-2">
+                  {highBid ? `Highest bid ${highBid.amount} (${iLead ? 'you' : highBid.username})` : `Base ${getTeam(activeTeamId).basePrice}, no bids yet`} · you have {myCredits} credits
+                </div>
                 {roundEndsAt && <div className="text-accent">{secondsLeft} seconds left</div>}
               </div>
             </div>
@@ -357,8 +385,9 @@ export default function AuctionPage() {
               className="input score text-3xl"
               type="number"
               inputMode="numeric"
-              min={1}
+              min={minBid}
               max={myCredits}
+              placeholder={`${minBid} or more`}
               value={bidAmounts[activeTeamId] || ''}
               onChange={e => setBidAmounts(p => ({ ...p, [activeTeamId]: e.target.value }))}
               autoFocus
@@ -372,7 +401,7 @@ export default function AuctionPage() {
             </div>
 
             <p className="text-sm text-ink-2 my-5">
-              {opponentName} can't see your bid. Highest bid wins when you have both decided or the timer ends; you only pay if you win.
+              {opponentName} sees your bid and gets {auction?.extensionSeconds || 10} seconds to beat it. You only pay if you win.
             </p>
 
             <div className="flex gap-3">

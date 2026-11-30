@@ -78,8 +78,13 @@ Socket events are emitted only after the transaction function returns. Two uniqu
     - login refuses the role before checking a password;
     - `verifyTokenAndLoadUser` refuses it, so even a validly signed token for its id gets 401 on HTTP and is refused on sockets (tested);
     - `ADMIN_USERNAMES` promotes only `role = 'player'`, and `setup.js` won't change a bot.
-    Its moves are made by the server only, inside the same transactions as the players' moves, and it sees only what a player would: the team on the block, its own credits and squad. It never reads the other side's bids or any match result. It picks a side by team strength, not by result, so picking late can't be used to cheat. Each computer game adds one row to `users`; nothing cleans them up yet (harmless at this scale).
-11. **Passing and early round ends.** A pass is stored as a 0 bid and excluded when picking a winner. The broadcast message is the same for a bid and a pass, and `auction.myBid` only shows the caller's own decision, so bids stay sealed. A player can still tell that the other has decided. That is unavoidable, because the round ending early reveals it anyway.
+    Its moves are made by the server only, inside the same transactions as the players' moves, and it sees only what a player would: the team on the block, the public highest bid, its own credits and squad. It never reads any match result. It picks a side by team strength, not by result, so picking late can't be used to cheat. Each computer game adds one row to `users`; nothing cleans them up yet (harmless at this scale).
+11. **Open bidding** (30 Nov 2026; sealed bids before). Bids and passes are public by design. The server enforces the rules, not the client:
+    - a bid must beat the current highest bid;
+    - the highest bidder can't bid again or pass to escape;
+    - a pass is final for that team and is stored as a 0 bid that never wins;
+    - every bid pushes the deadline to at least 10 s away, inside the same transaction.
+    Two bids arriving together are serialised by the transaction, so the second must beat the first or is refused. The computer's private limit (`auction_state.bot_max`) is never included in any response (tested).
 
 ---
 
@@ -108,7 +113,7 @@ Automated in `security-tests/attack.js` (results from the final run):
 | Mass registration | Registering past 20 accounts in an hour from one IP | 429 |
 | Rate limit side effects (functional) | Other accounts log in 12 times in a row during a lockout | 200 ×12 |
 | Computer opponent | Signed token for the bot's id (HTTP and socket); outsider bids in a computer game; unknown difficulty; extra body fields | 401 + refused / 403 / 400 / 400 |
-| Sealed bids | Opponent's session state after you bid; zero bid through `/bid`; pass with an amount | `myBid` null / 400 / 400 |
+| Open bidding | Bid that doesn't beat the highest; highest bidder bids again / passes; bid after the round ended; zero bid through `/bid`; pass with an amount; computer's limit in responses | 400 / 400 / 400 / 400 / 400 / 400 / never sent |
 | Leaving | Leaver reads the game afterwards; the other player keeps the game and keeps scoring | 403 / active, scoring |
 | Normal play (functional) | Join, home teams, bid | all 200 |
 

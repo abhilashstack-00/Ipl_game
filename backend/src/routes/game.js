@@ -11,9 +11,13 @@ const router = express.Router();
 const MAX_TEAMS = 5;
 const STARTING_CREDITS = 100;
 const ALLOW_TEST_HELPER = (process.env.ALLOW_TEST_HELPER || '').trim().toLowerCase() === 'true';
-// Rounds last 20 s. Tests may shorten them with TEST_ROUND_SECONDS, but only when the test helper is on.
+// Open bidding: a team comes up with 15 s to place the first bid, and every new bid leaves at
+// least 10 s on the clock so the other player can answer it. Tests may shorten both with
+// TEST_ROUND_SECONDS, but only when the test helper is on.
 const TEST_ROUND_SECONDS = Number.parseInt(process.env.TEST_ROUND_SECONDS || '', 10);
-const AUCTION_ROUND_SECONDS = ALLOW_TEST_HELPER && TEST_ROUND_SECONDS >= 1 && TEST_ROUND_SECONDS <= 20 ? TEST_ROUND_SECONDS : 20;
+const TEST_TIMING = ALLOW_TEST_HELPER && TEST_ROUND_SECONDS >= 1 && TEST_ROUND_SECONDS <= 20;
+const AUCTION_OPEN_SECONDS = TEST_TIMING ? TEST_ROUND_SECONDS : 15;
+const BID_EXTENSION_SECONDS = TEST_TIMING ? TEST_ROUND_SECONDS : 10;
 
 // ---------------------------------------------------------------------------
 // Input validation helpers. Every client value is untrusted.
@@ -144,21 +148,47 @@ function completeAuction(sessionId, pass) {
   upsertAuctionState(sessionId, { currentTeamIndex: IPL_TEAMS.length, activeTeamId: null, roundEndsAt: null, status: 'completed', pass });
 }
 
-// Puts a team on the block. In a game against the computer, the computer places its sealed bid
-// right away, in the same transaction, so a round can end as soon as the player has decided.
+// Open bidding. Everyone sees the highest bid. To take the lead you must bid more than it;
+// each new bid leaves at least BID_EXTENSION_SECONDS on the clock so the others can answer.
+// A pass drops you out of this team for good. The round ends when the clock runs out, or as
+// soon as everyone except the highest bidder has passed.
+//
+// Bids are stored one row per player per team (their latest bid). A pass is stored as 0,
+// which never wins.
+
+function setBid(sessionId, teamId, userId, amount) {
+  db.prepare('DELETE FROM bids WHERE session_id = ? AND team_id = ? AND user_id = ?').run(sessionId, teamId, userId);
+  db.prepare('INSERT INTO bids (id, session_id, team_id, user_id, amount) VALUES (?, ?, ?, ?, ?)').run(uuidv4(), sessionId, teamId, userId, amount);
+}
+
+function bidOf(sessionId, teamId, userId) {
+  return db.prepare('SELECT amount FROM bids WHERE session_id = ? AND team_id = ? AND user_id = ?').get(sessionId, teamId, userId)?.amount ?? null;
+}
+
+// The highest bid on a team: { userId, amount }, or null if nobody has bid.
+function highBidFor(sessionId, teamId) {
+  const row = db.prepare('SELECT user_id, amount FROM bids WHERE session_id = ? AND team_id = ? AND amount >= 1 ORDER BY amount DESC, created_at ASC LIMIT 1').get(sessionId, teamId);
+  return row ? { userId: row.user_id, amount: row.amount } : null;
+}
+
+// Gives the other players time to answer a new bid.
+function extendRound(sessionId) {
+  const now = Math.floor(Date.now() / 1000);
+  db.prepare('UPDATE auction_state SET round_ends_at = MAX(COALESCE(round_ends_at, 0), ?) WHERE session_id = ?').run(now + BID_EXTENSION_SECONDS, sessionId);
+}
+
+// Puts a team on the block. Against the computer, it decides (secretly) the most it will pay,
+// then opens low or passes straight away, in the same transaction.
 function openRound(sessionId, { teamId, teamIndex }, pass) {
   const now = Math.floor(Date.now() / 1000);
   upsertAuctionState(sessionId, {
     currentTeamIndex: teamIndex,
     activeTeamId: teamId,
-    roundEndsAt: now + AUCTION_ROUND_SECONDS,
+    roundEndsAt: now + AUCTION_OPEN_SECONDS,
     status: 'running',
     pass,
   });
-  placeComputerBid(sessionId, teamId, teamIndex, pass);
-}
 
-function placeComputerBid(sessionId, teamId, teamIndex, pass) {
   const cpu = sessionComputer(sessionId);
   if (!cpu) return;
   const team = IPL_TEAMS.find(t => t.id === teamId);
@@ -167,16 +197,29 @@ function placeComputerBid(sessionId, teamId, teamIndex, pass) {
   // second chance), only the ones from here on in the second pass.
   const unsold = unownedTeams(sessionId);
   const teamsLeft = pass === 1 ? unsold.length : unsold.filter(t => IPL_TEAMS.indexOf(t) >= teamIndex).length;
-  const amount = computer.decideBid({
+  const maxBid = computer.decideBid({
     basePrice: team.basePrice,
     credits,
     openSlots: MAX_TEAMS - teamCount(sessionId, cpu.userId),
     teamsLeft,
     difficulty: cpu.difficulty,
   });
-  // A pass is stored as a 0 bid: it never wins, but it shows the computer has decided.
-  db.prepare('DELETE FROM bids WHERE session_id = ? AND team_id = ? AND user_id = ?').run(sessionId, teamId, cpu.userId);
-  db.prepare('INSERT INTO bids (id, session_id, team_id, user_id, amount) VALUES (?, ?, ?, ?, ?)').run(uuidv4(), sessionId, teamId, cpu.userId, amount ?? 0);
+  db.prepare('UPDATE auction_state SET bot_max = ? WHERE session_id = ?').run(maxBid, sessionId);
+  setBid(sessionId, teamId, cpu.userId, computer.openingBid({ basePrice: team.basePrice, maxBid }) ?? 0);
+}
+
+// After a player outbids the computer: it raises a little, or drops out once the price passes
+// the most it will pay. Returns the computer's new bid, 0 if it dropped out, or null if it
+// wasn't in this round.
+function computerResponds(sessionId, teamId, highAmount) {
+  const cpu = sessionComputer(sessionId);
+  if (!cpu || bidOf(sessionId, teamId, cpu.userId) === 0) return null;
+  if (teamCount(sessionId, cpu.userId) >= MAX_TEAMS) return null;
+  const maxBid = getAuctionState(sessionId)?.bot_max ?? null;
+  const raise = computer.counterBid({ highBid: highAmount, maxBid, difficulty: cpu.difficulty });
+  setBid(sessionId, teamId, cpu.userId, raise ?? 0);
+  if (raise) extendRound(sessionId);
+  return raise ?? 0;
 }
 
 // The players who can still buy a team in this round.
@@ -186,11 +229,12 @@ function eligibleBidders(sessionId) {
     .filter(id => teamCount(sessionId, id) < MAX_TEAMS);
 }
 
-// True once every player who can bid has bid or passed on the team on the block.
-function everyoneHasDecided(sessionId, teamId) {
-  const decided = new Set(db.prepare('SELECT user_id FROM bids WHERE session_id = ? AND team_id = ?').all(sessionId, teamId).map(r => r.user_id));
-  const bidders = eligibleBidders(sessionId);
-  return bidders.length > 0 && bidders.every(id => decided.has(id));
+// The round is settled when everyone who could still take the lead has passed.
+function roundSettled(sessionId, teamId) {
+  const high = highBidFor(sessionId, teamId);
+  const challengers = eligibleBidders(sessionId).filter(id => id !== high?.userId);
+  if (!high && challengers.length === 0) return false;
+  return challengers.every(id => bidOf(sessionId, teamId, id) === 0);
 }
 
 function getNextAuctionTeam(sessionId, startIndex = 0) {
@@ -358,10 +402,13 @@ function getSessionState(sessionId, userId) {
   });
 
   const auction = getAuctionState(sessionId);
-  // Only the asking player's own decision is included: bids stay sealed.
-  const myBid = auction?.active_team_id && userId
-    ? db.prepare('SELECT amount FROM bids WHERE session_id = ? AND team_id = ? AND user_id = ?').get(sessionId, auction.active_team_id, userId)
-    : null;
+  // Bidding is open: everyone sees the highest bid and who has passed on the team on the block.
+  // The computer's limit (bot_max) is never included.
+  const lotTeam = auction?.status === 'running' ? auction.active_team_id : null;
+  const high = lotTeam ? highBidFor(sessionId, lotTeam) : null;
+  const passedIds = lotTeam
+    ? db.prepare('SELECT user_id FROM bids WHERE session_id = ? AND team_id = ? AND amount = 0').all(sessionId, lotTeam).map(r => r.user_id)
+    : [];
 
   return {
     session: {
@@ -377,11 +424,15 @@ function getSessionState(sessionId, userId) {
       status: auction.status,
       activeTeamId: auction.active_team_id,
       roundEndsAt: auction.round_ends_at,
-      roundSeconds: AUCTION_ROUND_SECONDS,
+      // Length of the current countdown, for the progress bar: the opening window, or the
+      // time every new bid leaves on the clock.
+      roundSeconds: high ? BID_EXTENSION_SECONDS : AUCTION_OPEN_SECONDS,
+      openSeconds: AUCTION_OPEN_SECONDS,
+      extensionSeconds: BID_EXTENSION_SECONDS,
       currentTeamIndex: auction.current_team_index,
       pass: auction.pass ?? 1,
-      // null: not decided yet. 0: passed. Otherwise the amount you bid.
-      myBid: myBid ? myBid.amount : null,
+      highBid: high ? { userId: high.userId, username: usernameOf(high.userId), amount: high.amount } : null,
+      passed: passedIds,
     } : null,
   };
 }
@@ -818,18 +869,11 @@ router.post('/home-team', authMiddleware, requireSessionMember({ allowedStatuses
   }
 });
 
-// amount >= 1 is a bid; amount 0 is a pass ("I don't want this team"). Bids are sealed: the
-// other player only learns that you've decided, never the amount. Once every player who can
-// still buy a team has decided, the round ends straight away instead of waiting for the timer.
-const placeBidTx = db.transaction((sessionId, userId, teamId, amount) => {
-  const playerBalance = db.prepare('SELECT credits FROM session_players WHERE session_id = ? AND user_id = ?').get(sessionId, userId);
-  if (!playerBalance) return { status: 403, error: 'Not in this session' };
-  if (playerBalance.credits < amount) return { status: 400, error: 'Insufficient cr' };
-
+// Checks shared by bids and passes. Returns { auction } or an error.
+function checkLotAction(sessionId, userId, teamId) {
   if (!bothPlayersHaveHomeTeams(sessionId)) {
     return { status: 400, error: 'Both players must choose home teams before auction starts' };
   }
-
   syncAuctionState(sessionId);
   const auction = getAuctionState(sessionId);
   if (!auction || auction.status !== 'running' || !auction.active_team_id) {
@@ -845,34 +889,77 @@ const placeBidTx = db.transaction((sessionId, userId, teamId, amount) => {
   if (teamCount(sessionId, userId) >= MAX_TEAMS) {
     return { status: 400, error: `Squad full (max ${MAX_TEAMS} teams)` };
   }
-
-  db.prepare('DELETE FROM bids WHERE session_id = ? AND team_id = ? AND user_id = ?').run(sessionId, teamId, userId);
-  db.prepare('INSERT INTO bids (id, session_id, team_id, user_id, amount) VALUES (?, ?, ?, ?, ?)').run(uuidv4(), sessionId, teamId, userId, amount);
-
-  let roundEnded = null;
-  if (everyoneHasDecided(sessionId, teamId)) {
-    const resolved = resolveActiveAuctionRound(sessionId);
-    roundEnded = { teamId, winnerUserId: resolved?.winnerUserId || null };
+  if (bidOf(sessionId, teamId, userId) === 0) {
+    return { status: 400, error: 'You passed on this team' };
   }
-  return { body: { accepted: true, roundEndsAt: auction.round_ends_at, roundEnded } };
+  return { auction };
+}
+
+// Ends the round now if everyone but the highest bidder has passed.
+function settleIfDone(sessionId, teamId) {
+  if (!roundSettled(sessionId, teamId)) return null;
+  const resolved = resolveActiveAuctionRound(sessionId);
+  return { teamId, winnerUserId: resolved?.winnerUserId || null, amount: resolved?.amount || null };
+}
+
+const placeBidTx = db.transaction((sessionId, userId, teamId, amount) => {
+  const playerBalance = db.prepare('SELECT credits FROM session_players WHERE session_id = ? AND user_id = ?').get(sessionId, userId);
+  if (!playerBalance) return { status: 403, error: 'Not in this session' };
+  if (playerBalance.credits < amount) return { status: 400, error: `You only have ${playerBalance.credits} credits` };
+
+  const check = checkLotAction(sessionId, userId, teamId);
+  if (check.error) return check;
+
+  const high = highBidFor(sessionId, teamId);
+  if (high?.userId === userId) return { status: 400, error: 'You already have the highest bid' };
+  if (high && amount <= high.amount) return { status: 400, error: `Bid more than ${high.amount} to take the lead`, includeSession: true };
+
+  setBid(sessionId, teamId, userId, amount);
+  extendRound(sessionId);
+  const computerBid = computerResponds(sessionId, teamId, amount);
+  const roundEnded = settleIfDone(sessionId, teamId);
+  return { body: { accepted: true, roundEnded }, computerBid };
 });
 
-function sendBidResult(req, res, sessionId, teamId, result) {
+const passTx = db.transaction((sessionId, userId, teamId) => {
+  if (!db.prepare('SELECT 1 FROM session_players WHERE session_id = ? AND user_id = ?').get(sessionId, userId)) {
+    return { status: 403, error: 'Not in this session' };
+  }
+  const check = checkLotAction(sessionId, userId, teamId);
+  if (check.error) return check;
+  if (highBidFor(sessionId, teamId)?.userId === userId) {
+    return { status: 400, error: "You have the highest bid. You can't pass now" };
+  }
+  setBid(sessionId, teamId, userId, 0);
+  return { body: { accepted: true, roundEnded: settleIfDone(sessionId, teamId) } };
+});
+
+// Broadcasts after the transaction has committed. Bids are public, so the amount is included.
+function sendLotResult(req, res, sessionId, teamId, result, { amount = null } = {}) {
   if (result.error) {
     const body = { error: result.error };
     if (result.includeSession) body.session = getSessionState(sessionId, req.user.id);
     return res.status(result.status).json(body);
   }
   const { username } = req.user;
-  // The same message for a bid and a pass, so the other player can't tell which it was.
-  broadcast(req, sessionId, 'auction-update', {
-    type: 'bid-placed', teamId, userId: req.user.id, username,
-    message: `${username} made their call on ${teamShort(teamId)}`,
-  });
+  broadcast(req, sessionId, 'auction-update', amount
+    ? { type: 'bid-placed', teamId, userId: req.user.id, username, amount, message: `${username} bid ${amount} for ${teamShort(teamId)}` }
+    : { type: 'passed', teamId, userId: req.user.id, username, message: `${username} passed on ${teamShort(teamId)}` });
+  if (result.computerBid) {
+    broadcast(req, sessionId, 'auction-update', {
+      type: 'bid-placed', teamId, username: COMPUTER_NAME, amount: result.computerBid,
+      message: `${COMPUTER_NAME} raised to ${result.computerBid} for ${teamShort(teamId)}`,
+    });
+  } else if (result.computerBid === 0) {
+    broadcast(req, sessionId, 'auction-update', {
+      type: 'passed', teamId, username: COMPUTER_NAME,
+      message: `${COMPUTER_NAME} dropped out of ${teamShort(teamId)}`,
+    });
+  }
   return res.json({ session: getSessionState(sessionId, req.user.id), ...result.body });
 }
 
-// POST /api/game/bid - bid on the team on the block
+// POST /api/game/bid - bid on the team on the block; must beat the highest bid
 router.post('/bid', authMiddleware, requireSessionMember({ allowedStatuses: ['auction'] }), allowFields(['sessionId', 'teamId', 'amount']), (req, res) => {
   try {
     const { sessionId, teamId, amount } = req.body;
@@ -880,19 +967,19 @@ router.post('/bid', authMiddleware, requireSessionMember({ allowedStatuses: ['au
     if (!Number.isInteger(amount) || amount < 1 || amount > STARTING_CREDITS) {
       return res.status(400).json({ error: `Bid must be a whole number between 1 and ${STARTING_CREDITS} cr` });
     }
-    return sendBidResult(req, res, sessionId, teamId, placeBidTx(sessionId, req.user.id, teamId, amount));
+    return sendLotResult(req, res, sessionId, teamId, placeBidTx(sessionId, req.user.id, teamId, amount), { amount });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Server error' });
   }
 });
 
-// POST /api/game/pass - skip the team on the block (recorded as a 0 bid, which never wins)
+// POST /api/game/pass - drop out of the team on the block (stored as a 0 bid, which never wins)
 router.post('/pass', authMiddleware, requireSessionMember({ allowedStatuses: ['auction'] }), allowFields(['sessionId', 'teamId']), (req, res) => {
   try {
     const { sessionId, teamId } = req.body;
     if (!isTeamId(teamId)) return res.status(400).json({ error: 'Invalid teamId' });
-    return sendBidResult(req, res, sessionId, teamId, placeBidTx(sessionId, req.user.id, teamId, 0));
+    return sendLotResult(req, res, sessionId, teamId, passTx(sessionId, req.user.id, teamId));
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Server error' });

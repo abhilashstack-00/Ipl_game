@@ -1,9 +1,9 @@
 // How the computer opponent decides. Pure functions: no database, no clock.
 // `rng` is a function returning a number in [0, 1), so tests can make the choices predictable.
 //
-// The computer only ever sees what a human opponent would: the team on the block, its own
-// credits and squad, and how many teams are left. It never sees the other player's bids,
-// and it never looks at match results.
+// The computer only ever sees what a human opponent would: the team on the block, the bids
+// everyone can see, its own credits and squad, and how many teams are left. It never looks
+// at match results.
 
 const DIFFICULTIES = ['easy', 'normal', 'hard'];
 
@@ -23,7 +23,8 @@ function profileFor(difficulty) {
 }
 
 /**
- * The computer's sealed bid for the team on the block, or null to sit it out.
+ * The most the computer is willing to pay for the team on the block, or null to sit it out.
+ * Decided once when the team comes up and kept secret; the visible bids stay below it.
  * @param {object} p
  * @param {number} p.basePrice   base price of the team on the block
  * @param {number} p.credits     the computer's credits
@@ -49,6 +50,25 @@ function decideBid({ basePrice, credits, openSlots, teamsLeft, difficulty, rng =
   return Math.max(1, bid);
 }
 
+/**
+ * The computer's opening bid when a team comes up: low (about 60% of base price), never above
+ * what it's willing to pay. null if it isn't interested.
+ */
+function openingBid({ basePrice, maxBid }) {
+  if (maxBid == null) return null;
+  return Math.max(1, Math.min(maxBid, Math.ceil(basePrice * 0.6)));
+}
+
+/**
+ * The computer's answer when it has been outbid: a small raise, or null to drop out once the
+ * price reaches what it's willing to pay. Hard raises by 1 to squeeze you; the others by 1-3.
+ */
+function counterBid({ highBid, maxBid, difficulty, rng = Math.random }) {
+  if (maxBid == null || highBid >= maxBid) return null;
+  const step = difficulty === 'hard' ? 1 : 1 + Math.floor(rng() * 3);
+  return Math.min(maxBid, highBid + step);
+}
+
 /** The free home team. Hard takes the best left, Normal one of the best three, Easy any. */
 function pickHomeTeam({ available, difficulty, rng = Math.random }) {
   if (!available.length) return null;
@@ -69,4 +89,4 @@ function pickSide({ team1, team2, difficulty, rng = Math.random }) {
   return team1.basePrice > team2.basePrice ? team1.id : team2.id;
 }
 
-module.exports = { DIFFICULTIES, decideBid, pickHomeTeam, pickSide };
+module.exports = { DIFFICULTIES, decideBid, openingBid, counterBid, pickHomeTeam, pickSide };

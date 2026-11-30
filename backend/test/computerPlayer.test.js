@@ -1,7 +1,7 @@
 // Unit tests for the computer opponent's decisions. Run with `npm test` in backend/.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { decideBid, pickHomeTeam, pickSide, DIFFICULTIES } = require('../src/services/computerPlayer');
+const { decideBid, openingBid, counterBid, pickHomeTeam, pickSide, DIFFICULTIES } = require('../src/services/computerPlayer');
 const { IPL_TEAMS } = require('../src/db/iplData');
 
 // A seeded random number generator, so every run makes the same "random" choices.
@@ -67,6 +67,28 @@ test('a whole auction on Hard stays within budget', () => {
     if (bid !== null && openSlots > 0) { credits -= bid; openSlots -= 1; }
   });
   assert.ok(credits >= 0, `credits left ${credits}`);
+});
+
+test('opening bid is low and never above what it will pay', () => {
+  assert.equal(openingBid({ basePrice: 18, maxBid: 30 }), 11);
+  assert.equal(openingBid({ basePrice: 18, maxBid: 6 }), 6);
+  assert.equal(openingBid({ basePrice: 11, maxBid: null }), null);
+});
+
+test('counter bids raise a little and stop at what it will pay', () => {
+  for (const difficulty of DIFFICULTIES) {
+    const rng = seeded(9);
+    for (let high = 1; high < 40; high++) {
+      const bid = counterBid({ highBid: high, maxBid: 25, difficulty, rng });
+      if (high >= 25) assert.equal(bid, null, `drops out at ${high}`);
+      else {
+        assert.ok(bid > high && bid <= 25, `raises ${high} to ${bid}`);
+        assert.ok(bid - high <= 3);
+      }
+    }
+  }
+  assert.equal(counterBid({ highBid: 10, maxBid: 20, difficulty: 'hard' }), 11, 'Hard raises by exactly 1');
+  assert.equal(counterBid({ highBid: 10, maxBid: null, difficulty: 'hard' }), null);
 });
 
 test('home team: Hard takes the strongest, others pick from the list given', () => {

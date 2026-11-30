@@ -14,8 +14,12 @@ The site has a light theme ("scorebook") and a dark theme ("floodlight"); switch
    - **Play the computer:** choose Easy, Normal or Hard and start. No opponent needed.
    - **Play a friend:** one player creates a game and sends the 6-character invite code; the other joins with it.
 2. **Pick a home team.** Each player takes one team for free. First come, first served: once a team is taken, the other player picks a different one. The computer picks right after you.
-3. **Auction.** The remaining teams come up one at a time. Bid in secret or **pass**; the highest bid wins and only the winner pays. Everyone starts with 100 credits and can own up to 5 teams.
-   - A round ends after 20 seconds, or as soon as both of you have decided. Against the computer that's the moment you decide, because the computer bids instantly.
+3. **Auction.** The remaining teams come up one at a time, and bidding is open: you both see the highest bid. Everyone starts with 100 credits and can own up to 5 teams; only the winner pays.
+   - You have 15 seconds to open the bidding. To take the lead, bid more than the highest bid (one tap on +1, +2 or +5, or any amount you type).
+   - **Every new bid leaves at least 10 seconds on the clock**, so the other side can answer it.
+   - **Pass** to drop out of that team. The highest bidder can't pass or bid against themselves.
+   - The round ends when the clock runs out, or straight away once everyone but the highest bidder has passed.
+   - The computer has a limit you can't see. It opens low, answers your raises instantly, and drops out once the price passes its limit.
    - A team nobody bids on is skipped, then gets **one last chance** after the other teams.
    - **As soon as one player has 5 teams, bidding ends.** Every unsold team goes to the other player at its base price. If they can't afford it all, their credits stop at 0.
 4. **Start the season.** Click **Start the season** once the auction is complete.
@@ -215,8 +219,8 @@ All game routes need `Authorization: Bearer <token>`. Routes that take a `sessio
 | GET | `/api/game/session` | Your current game |
 | POST | `/api/game/session/leave` | Leave (during a season only you leave; otherwise the game ends) |
 | POST | `/api/game/home-team` | Pick your free home team |
-| POST | `/api/game/bid` | Bid on the team being auctioned (1-100 credits) |
-| POST | `/api/game/pass` | Pass on the team being auctioned |
+| POST | `/api/game/bid` | Bid on the team being auctioned (1-100 credits, more than the highest bid) |
+| POST | `/api/game/pass` | Drop out of the team being auctioned |
 | POST | `/api/game/finalize-auction` | Start the season |
 | GET | `/api/game/matches/:sessionId` | Fixtures with owners and results (applies any new official results) |
 | POST | `/api/game/match-choice` | Pick your side when you own both teams |
@@ -237,7 +241,7 @@ Connect with the token: `io(url, { auth: { token } })`. Clients can only join or
 | `join-session` | client to server | Subscribe to your game (`{ sessionId }`) |
 | `leave-session` | client to server | Unsubscribe |
 | `join-error` | server to client | Join refused |
-| `auction-update` | server to client | Home team picked, a player made their call (bid or pass, deliberately not saying which) |
+| `auction-update` | server to client | Home team picked, a bid (with its amount), a pass, the computer's raise or drop-out |
 | `match-result` | server to client | Points awarded for a match |
 | `state-update` | server to client | Something changed; refetch |
 | `player-joined`, `player-disconnected` | server to client | Opponent presence |

@@ -206,14 +206,28 @@ async function register(name) {
   record('Fractional bid amount', r.status === 400, `HTTP ${r.status} ${r.data?.error || ''}`);
   r = await call('POST', '/game/bid', D.token, { sessionId: dsid, teamId: active, amount: 5, userId: E.user.id });
   record('Forged userId in HTTP body', r.status === 400, `HTTP ${r.status} ${r.data?.error || ''}`);
+  // Open bidding: the opponent sees the highest bid and has to beat it.
   const eView = (await call('GET', '/game/session', E.token)).data.session;
-  const dView = (await call('GET', '/game/session', D.token)).data.session;
-  record("Opponent can't see your sealed bid", eView.auction.myBid === null && dView.auction.myBid === 10 && !('bids' in eView),
-    `opponent sees myBid=${eView.auction.myBid}, bidder sees ${dView.auction.myBid}`);
-  r = await call('POST', '/game/pass', E.token, { sessionId: dsid, teamId: active });
-  const dWon = r.data?.session?.players?.find((p) => p.id === D.user.id)?.teams?.some((t) => t.teamId === active);
-  record('[functional] Two-player round ends once both have decided (bid vs pass)', r.status === 200 && r.data.roundEnded && dWon,
-    `HTTP ${r.status} roundEnded=${!!r.data?.roundEnded} bidder won=${dWon}`);
+  record('[functional] The opponent sees the highest bid', eView.auction.highBid?.userId === D.user.id && eView.auction.highBid?.amount === 10,
+    `opponent sees ${JSON.stringify(eView.auction.highBid)}`);
+  r = await call('POST', '/game/bid', E.token, { sessionId: dsid, teamId: active, amount: 10 });
+  record("A bid that doesn't beat the highest bid", r.status === 400, `HTTP ${r.status} ${r.data?.error || ''}`);
+  r = await call('POST', '/game/bid', D.token, { sessionId: dsid, teamId: active, amount: 15 });
+  record('Highest bidder bids against themselves', r.status === 400, `HTTP ${r.status} ${r.data?.error || ''}`);
+  r = await call('POST', '/game/pass', D.token, { sessionId: dsid, teamId: active });
+  record('Highest bidder passes to escape their bid', r.status === 400, `HTTP ${r.status} ${r.data?.error || ''}`);
+  const beforeRaise = Math.floor(Date.now() / 1000);
+  r = await call('POST', '/game/bid', E.token, { sessionId: dsid, teamId: active, amount: 12 });
+  const ext = r.data?.session?.auction?.extensionSeconds;
+  record('[functional] Outbidding takes the lead and gives the other side time to answer',
+    r.status === 200 && r.data.session.auction.highBid?.userId === E.user.id && r.data.session.auction.roundEndsAt >= beforeRaise + ext,
+    `HTTP ${r.status} lead=${r.data?.session?.auction?.highBid?.amount} ends in ${r.data?.session?.auction?.roundEndsAt - beforeRaise}s (extension ${ext}s)`);
+  r = await call('POST', '/game/pass', D.token, { sessionId: dsid, teamId: active });
+  const eWon = r.data?.session?.players?.find((p) => p.id === E.user.id)?.teams?.find((t) => t.teamId === active);
+  record('[functional] Round ends when the other side passes; the highest bid wins', r.status === 200 && r.data.roundEnded && eWon?.pricePaid === 12,
+    `HTTP ${r.status} roundEnded=${!!r.data?.roundEnded} winner paid=${eWon?.pricePaid}`);
+  r = await call('POST', '/game/bid', D.token, { sessionId: dsid, teamId: active, amount: 30 });
+  record('Bid on a team after its round ended', r.status === 400, `HTTP ${r.status} ${r.data?.error || ''}`);
 
   // --- Auction ends early when one squad is full ----------------------------
   // Needs short rounds: start the server with TEST_ROUND_SECONDS=2 (only honoured with ALLOW_TEST_HELPER=true).
@@ -335,20 +349,38 @@ async function register(name) {
   record('[functional] The round ends as soon as both sides have decided', r.status === 200 && r.data?.roundEnded && r.data.session.auction.activeTeamId !== lot1,
     `HTTP ${r.status} next lot=${r.data?.session?.auction?.activeTeamId}`);
 
-  // Play the rest: bid base price on every lot until the auction is over.
+  r = await call('GET', '/game/session', H.token);
+  record("The computer's secret limit is never sent to the player", !/bot_max|maxBid/.test(JSON.stringify(r.data)),
+    `highest bid visible: ${JSON.stringify(r.data?.session?.auction?.highBid)}`);
+
+  // Play the rest: raise by 1 up to base price + 3 (keeping 1 credit per empty slot), else pass.
+  // The computer answers every raise straight away, or drops out.
+  const bases = Object.fromEntries((await call('GET', '/game/ipl-data')).data.teams.map((t) => [t.id, t.basePrice]));
   let hState = r.data?.session;
   let sawLastChance = false;
-  for (let i = 0; i < 30 && hState?.auction?.status === 'running'; i++) {
+  let computerAnswered = 0;
+  let badAnswer = null;
+  for (let i = 0; i < 200 && hState?.auction?.status === 'running'; i++) {
     const lot = hState.auction.activeTeamId;
     if (hState.auction.pass === 2) sawLastChance = true;
     const me = hState.players.find((p) => !p.isComputer);
-    const team = (await call('GET', '/game/ipl-data')).data.teams.find((t) => t.id === lot);
-    const amount = Math.min(team.basePrice, me.credits - (5 - me.teams.length - 1));
-    r = amount >= 1 && me.teams.length < 5
-      ? await call('POST', '/game/bid', H.token, { sessionId: hsid, teamId: lot, amount })
-      : await call('POST', '/game/pass', H.token, { sessionId: hsid, teamId: lot });
+    const high = hState.auction.highBid;
+    const next = (high?.amount ?? 0) + 1;
+    const limit = Math.min(bases[lot] + 3, me.credits - (5 - me.teams.length - 1));
+    if (me.teams.length < 5 && next <= limit) {
+      r = await call('POST', '/game/bid', H.token, { sessionId: hsid, teamId: lot, amount: next });
+      const a = r.data?.session?.auction;
+      const iWon = r.data?.session?.players?.find((p) => !p.isComputer)?.teams?.some((t) => t.teamId === lot);
+      // Either the computer raised above us on the same team, or it dropped out and we won.
+      if (a?.activeTeamId === lot && a.highBid?.userId === cpu.id && a.highBid.amount > next) computerAnswered++;
+      else if (!(r.data?.roundEnded && iWon)) badAnswer = badAnswer || `lot ${lot}: bid ${next}, got ${JSON.stringify(a?.highBid)} roundEnded=${!!r.data?.roundEnded}`;
+    } else {
+      r = await call('POST', '/game/pass', H.token, { sessionId: hsid, teamId: lot });
+    }
     hState = r.data?.session || (await call('GET', '/game/session', H.token)).data.session;
   }
+  record('[functional] The computer answers every raise at once, or drops out and you win', !badAnswer,
+    badAnswer || `computer raised back ${computerAnswered} time(s)`);
   const cpuEnd = hState.players.find((p) => p.isComputer);
   const meEnd = hState.players.find((p) => !p.isComputer);
   const owned = new Set([...cpuEnd.teams, ...meEnd.teams].map((t) => t.teamId));
