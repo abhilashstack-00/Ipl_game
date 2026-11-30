@@ -98,6 +98,9 @@ io.use((socket, next) => {
 io.on('connection', (socket) => {
   const { id: userId, username } = socket.data.user;
   console.log(`[Socket] Connected: ${socket.id} (${username})`);
+  // A private channel for this account, joined by the server from the verified JWT (never on a
+  // client's request). Used for messages meant for one player, like "match-found".
+  socket.join(`user:${userId}`);
 
   socket.on('join-session', (payload, ack) => {
     const reply = typeof ack === 'function' ? ack : () => {};

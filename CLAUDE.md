@@ -1,6 +1,6 @@
 # IPL Strategy Arena
 
-Two-player IPL fantasy game, against a friend or the computer. Players auction real IPL teams with virtual credits (no real money), then earn points from real match results: win +2, draw/no-result +1 each, loss 0.
+Two-player IPL fantasy game, against another player found online ("Find an opponent"), a friend, or the computer. Players auction real IPL teams with virtual credits (no real money), then earn points from real match results: win +2, draw/no-result +1 each, loss 0.
 
 - Live frontend: https://abhilashstack-00.github.io/Ipl_game/ (GitHub Pages, HashRouter)
 - Backend: Render web service (`backend/`), free tier
@@ -31,6 +31,14 @@ Vite proxies `/api` and `/socket.io` to `localhost:3002`.
 - `backend/src/middleware/rateLimit.js`: in-memory rate limiter used by `routes/auth.js`. Failed logins: 10 per 15 min per IP+username, 50 per 15 min per IP. Registrations: 20 accounts per hour per IP. Keyed on `req.ip`, so `trust proxy` in `server.js` must match the proxy hops (1 on Render via `RENDER=true`, override with `TRUST_PROXY_HOPS`). The Admin page's "Server checks" shows the IP the server sees.
 - `backend/src/services/adminBootstrap.js`: `ADMIN_USERNAMES` env var, applied at startup and at registration
 - `backend/src/services/computerPlayer.js`: the computer opponent's decisions as pure functions (`decideBid`, `pickHomeTeam`, `pickSide`), unit tested. The computer is a per-game `users` row with `role = 'bot'`, password hash `'!'`; login, `verifyTokenAndLoadUser` (HTTP and sockets), `ADMIN_USERNAMES` and `setup.js` all refuse or skip bots. Its opening bid is written inside the transaction that opens each round (`openRound`), and its answers inside the player's bid transaction (`computerResponds`). Its side choice, and a departed player's, is filled in by `fillAutomaticSideChoices` on `GET /matches`.
+- `backend/src/services/matchmaking.js`: the "Find an opponent" waiting list.
+  - It lives in memory, not the database, so a restart empties it (searching screens re-join) and it causes no Turso writes.
+  - First come, first served. Searchers check in every 2 s (`GET /matchmaking/status`) and are dropped after 10 s without one.
+  - Pairing calls `createMatchedSessionTx` (in `game.js`), which creates one `auction` game with both players in a single transaction. It returns `busyUserId` if either player is already in a game, and that player is skipped.
+  - The waiting player is told via `match-found` on the private socket room `user:<id>`. `server.js` joins every socket to its own room from the verified JWT; clients can't join rooms.
+  - When idle, the status route returns `searchingNow`, a count only.
+  - Starting any other game removes you from the list.
+  - Rate limited per account: 30 searches per 10 min, 120 check-ins per min.
 - `backend/src/db/database.js`: opens the database, then schema and in-place migrations (`ALTER TABLE` guarded by `PRAGMA table_info`). The game **always runs on a local SQLite file**; no request waits on the network.
   - No `TURSO_DATABASE_URL`: `backend/data/ipl_game.db` (local play and all tests).
   - With `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` (Render), Turso is a backup:
@@ -64,7 +72,7 @@ These were added after an audit. Several were exploitable before. Keep them true
 7. `ALLOW_TEST_HELPER` must stay false in production.
 
 ## Testing
-`security-tests/attack.js` runs about 71 attack and functional checks against a local server. See `security-tests/README.md`. Run it after any backend change; every line should say `SECURE`. The rate-limit checks run last because they lock the test IP out of logins.
+`security-tests/attack.js` runs about 81 attack and functional checks against a local server. See `security-tests/README.md`. Run it after any backend change; every line should say `SECURE`. The rate-limit checks run last because they lock the test IP out of logins.
 Unit tests use Node's built-in `node:test` (no extra dependency): `cd backend && npm test` runs `backend/test/*.test.js`. They fake `fetch` and the clock, so they need no server or network.
 Use a throwaway database: keep the Turso lines in `backend/.env` commented out, `rm -rf backend/data` first, and start the server with `PORT=3101 ALLOW_TEST_HELPER=true TEST_ROUND_SECONDS=2`. Pass the same `ADMIN_USERNAMES` to the server and the harness to include the admin-bootstrap checks. `TEST_ROUND_SECONDS` (1-20) shortens auction rounds and is ignored unless `ALLOW_TEST_HELPER=true`.
 

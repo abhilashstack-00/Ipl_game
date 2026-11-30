@@ -1,12 +1,12 @@
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Cpu, LogIn, Plus } from 'lucide-react'
+import { Cpu, LogIn, Plus, Search, Users, X } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useGame } from '../context/GameContext'
 import { InviteCodeBox, Alert, Spinner, PageHeader, SectionHeading } from '../components/UI'
 
 const STEPS = [
-  ['Start a game', 'Play the computer, or create a game and send the invite code to a friend.'],
+  ['Start a game', 'Find an opponent online, play the computer, or send an invite code to a friend.'],
   ['Pick a home team', 'Each of you takes one team for free. First come, first served.'],
   ['Auction', 'The other teams come up one at a time and you both see every bid. Beat the highest bid to take the lead; each new bid gives the other side 10 seconds to answer. Pass to drop out. 100 credits, five teams each. Teams nobody bid on get one more chance at the end, and once one of you has five, the rest go to the other at base price.'],
   ['Play the season', 'Points come from the real IPL results whenever your teams play theirs.'],
@@ -18,9 +18,14 @@ const DIFFICULTIES = [
   ['hard', 'Hard', 'Goes after the strong teams and spends everything.'],
 ]
 
+// After this long without a match, suggest playing the computer instead.
+const SUGGEST_COMPUTER_AFTER_SECONDS = 60
+
+const formatWait = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+
 export default function LobbyPage() {
   const { user } = useAuth()
-  const { session, createSession, createComputerSession, joinSession, loading } = useGame()
+  const { session, createSession, createComputerSession, joinSession, loading, findOpponent, checkSearch, stopSearching } = useGame()
   const navigate = useNavigate()
   const [inviteInput, setInviteInput] = useState('')
   const [joinError, setJoinError] = useState('')
@@ -32,8 +37,76 @@ export default function LobbyPage() {
   const [cpuError, setCpuError] = useState('')
   const waitingForOpponent = session?.session?.status === 'waiting'
 
+  // --- Find an opponent (matchmaking) ---
+  const [searching, setSearching] = useState(false)
+  const [startingSearch, setStartingSearch] = useState(false)
+  const [searchStartedAt, setSearchStartedAt] = useState(0)
+  const [searchError, setSearchError] = useState('')
+  const [searchingNow, setSearchingNow] = useState(0)
+  const [nowTs, setNowTs] = useState(() => Date.now())
+  const searchingRef = useRef(false)
+  searchingRef.current = searching
+  const waitedSeconds = searching ? Math.max(0, Math.floor((nowTs - searchStartedAt) / 1000)) : 0
+
+  const startSearch = async () => {
+    setSearchError('')
+    setStartingSearch(true)
+    try {
+      const r = await findOpponent()
+      if (r.status !== 'matched') { // when matched, the "already in a game" effect below navigates
+        setSearchStartedAt(Date.now())
+        setNowTs(Date.now())
+        setSearching(true)
+      }
+    } catch (err) {
+      setSearchError(err.response?.data?.error || "Couldn't start searching. Try again.")
+    } finally { setStartingSearch(false) }
+  }
+
+  const cancelSearch = () => {
+    setSearching(false)
+    stopSearching()
+  }
+
+  // While searching: check in every 2 s (this is also what keeps you on the waiting list).
+  useEffect(() => {
+    if (!searching) return
+    const tick = setInterval(() => setNowTs(Date.now()), 1000)
+    const poll = setInterval(async () => {
+      try {
+        const r = await checkSearch()
+        if (r.status === 'matched') setSearching(false)
+        else if (r.status === 'idle') {
+          // Dropped from the list (e.g. the server restarted): join again.
+          const again = await findOpponent()
+          if (again.status === 'matched') setSearching(false)
+        }
+      } catch { /* keep trying on the next check-in */ }
+    }, 2000)
+    return () => { clearInterval(tick); clearInterval(poll) }
+  }, [searching]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // While not searching: every 10 s, see how many players are looking for a game right now.
+  useEffect(() => {
+    if (searching || session) return
+    let cancelled = false
+    const look = async () => {
+      try {
+        const r = await checkSearch()
+        if (!cancelled && r.status === 'idle') setSearchingNow(r.searchingNow || 0)
+      } catch { /* not important */ }
+    }
+    look()
+    const id = setInterval(look, 10000)
+    return () => { cancelled = true; clearInterval(id) }
+  }, [searching, session]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Leaving the lobby while searching takes you off the waiting list.
+  useEffect(() => () => { if (searchingRef.current) stopSearching() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
   const handleComputer = async () => {
     setCpuError('')
+    setSearching(false)
     setStartingCpu(true)
     try {
       const s = await createComputerSession(difficulty)
@@ -89,7 +162,7 @@ export default function LobbyPage() {
       <PageHeader eyebrow={`Signed in as ${user?.username}`} title={waitingForOpponent ? 'Waiting for your opponent' : 'Start a game'}>
         {waitingForOpponent
           ? 'Send this code to your opponent. The auction starts as soon as they join.'
-          : 'A game is you against a friend, or the computer, for the whole IPL season.'}
+          : 'A game is you against one opponent for the whole IPL season: another player, a friend, or the computer.'}
       </PageHeader>
 
       {waitingForOpponent ? (
@@ -102,15 +175,59 @@ export default function LobbyPage() {
         </div>
       ) : (
         <div className="grid md:grid-cols-2 gap-4">
-          <section className="card p-6 md:col-span-2" aria-labelledby="cpu-heading">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="max-w-md">
+          <section className="card p-6 flex flex-col" aria-labelledby="find-heading">
+            <h2 id="find-heading" className="display text-2xl flex items-center gap-2">
+              <Users size={22} className="text-accent" aria-hidden="true" />Find an opponent
+            </h2>
+            {!searching ? (
+              <>
+                <p className="text-sm text-ink-2 mt-2">Get paired with another player who is looking for a game right now.</p>
+                <p className="text-sm mt-3 mb-5 flex-1 flex items-start gap-2" aria-live="polite">
+                  {searchingNow > 0 ? (
+                    <><span className="live-dot w-2 h-2 rounded-full bg-accent" aria-hidden="true" />
+                      <span className="font-medium">{searchingNow === 1 ? '1 player is' : `${searchingNow} players are`} looking for a game right now</span></>
+                  ) : (
+                    <span className="text-muted">Nobody is searching right now. Start a search and the next player is yours.</span>
+                  )}
+                </p>
+                {searchError && <Alert type="danger" className="mb-4">{searchError}</Alert>}
+                <button className="btn-primary w-full py-3" onClick={startSearch} disabled={startingSearch}>
+                  {startingSearch ? <Spinner size="sm" label="Starting search" /> : <><Search size={18} aria-hidden="true" />Find an opponent</>}
+                </button>
+              </>
+            ) : (
+              <div className="flex-1 flex flex-col" role="status" aria-live="polite">
+                <div className="flex items-center gap-3 mt-4">
+                  <span className="live-dot w-2.5 h-2.5 rounded-full bg-accent" aria-hidden="true" />
+                  <span className="font-medium">Searching for an opponent…</span>
+                  <span className="score text-2xl ml-auto" aria-label={`Waiting ${waitedSeconds} seconds`}>{formatWait(waitedSeconds)}</span>
+                </div>
+                <p className="text-sm text-ink-2 mt-2 flex-1">You're first in line. The next player who searches is matched with you straight away. Keep this page open.</p>
+                {waitedSeconds >= SUGGEST_COMPUTER_AFTER_SECONDS && (
+                  <Alert type="info" className="mt-4">
+                    <div className="font-medium">Nobody has turned up yet</div>
+                    <p className="text-ink-2 mt-1">Play the computer instead, or keep waiting.</p>
+                    <button className="btn-secondary btn-sm mt-3" onClick={handleComputer} disabled={startingCpu}>
+                      <Cpu size={16} aria-hidden="true" />Play the computer ({DIFFICULTIES.find(([v]) => v === difficulty)[1]})
+                    </button>
+                  </Alert>
+                )}
+                <button className="btn-secondary w-full py-3 mt-4" onClick={cancelSearch}>
+                  <X size={18} aria-hidden="true" />Stop searching
+                </button>
+              </div>
+            )}
+          </section>
+
+          <section className="card p-6 flex flex-col" aria-labelledby="cpu-heading">
+            <div className="flex-1">
+              <div>
                 <h2 id="cpu-heading" className="display text-2xl flex items-center gap-2">
                   <Cpu size={22} className="text-accent" aria-hidden="true" />Play the computer
                 </h2>
                 <p className="text-sm text-ink-2 mt-2">No opponent needed. The computer bids against you live, with a limit you can't see, and its teams score from the same real results.</p>
               </div>
-              <div className="w-full sm:w-auto">
+              <div className="mt-4">
                 <div role="radiogroup" aria-label="Difficulty" className="grid grid-cols-3 gap-1 p-1 bg-inset rounded-card">
                   {DIFFICULTIES.map(([value, label]) => (
                     <button
@@ -129,7 +246,7 @@ export default function LobbyPage() {
               </div>
             </div>
             {cpuError && <Alert type="danger" className="mt-4">{cpuError}</Alert>}
-            <button className="btn-primary w-full sm:w-auto px-6 py-3 mt-5" onClick={handleComputer} disabled={startingCpu}>
+            <button className="btn-secondary w-full py-3 mt-5" onClick={handleComputer} disabled={startingCpu}>
               {startingCpu ? <Spinner size="sm" label="Starting game" /> : <><Cpu size={18} aria-hidden="true" />Start against the computer</>}
             </button>
           </section>
@@ -138,7 +255,7 @@ export default function LobbyPage() {
             <h2 id="create-heading" className="display text-2xl">Play a friend</h2>
             <p className="text-sm text-ink-2 mt-2 mb-5 flex-1">You get an invite code to send to your friend.</p>
             {createError && <Alert type="danger" className="mb-4">{createError}</Alert>}
-            <button className="btn-primary w-full py-3" onClick={handleCreate} disabled={creating}>
+            <button className="btn-secondary w-full py-3" onClick={handleCreate} disabled={creating}>
               {creating ? <Spinner size="sm" label="Creating game" /> : <><Plus size={18} aria-hidden="true" />Create game</>}
             </button>
           </section>

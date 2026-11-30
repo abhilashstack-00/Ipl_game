@@ -1,6 +1,6 @@
 # Strategy Arena
 
-A two-player IPL strategy game. Two managers, you and a friend or you and the computer, auction the ten IPL teams with virtual credits, then score points all season from the real match results. No real money is involved.
+A two-player IPL strategy game. Two managers (you and another player found online, a friend, or the computer) auction the ten IPL teams with virtual credits, then score points all season from the real match results. No real money is involved.
 
 Play it at **https://abhilashstack-00.github.io/Ipl_game/**
 
@@ -11,6 +11,7 @@ The site has a light theme ("scorebook") and a dark theme ("floodlight"); switch
 ## How to play
 
 1. **Start a game.**
+   - **Find an opponent:** get paired with another player who is searching at the same time. The lobby shows when someone is already looking. After a minute with nobody around, it suggests playing the computer instead.
    - **Play the computer:** choose Easy, Normal or Hard and start. No opponent needed.
    - **Play a friend:** one player creates a game and sends the 6-character invite code; the other joins with it.
 2. **Pick a home team.** Each player takes one team for free. First come, first served: once a team is taken, the other player picks a different one. The computer picks right after you.
@@ -48,7 +49,7 @@ The site has a light theme ("scorebook") and a dark theme ("floodlight"); switch
 
 ### Pages
 
-- **Lobby:** create or join a game, rules and points.
+- **Lobby:** find an opponent online, play the computer, or create or join a game with a friend; rules and points.
 - **Auction:** home team, live bidding with a timer, both squads and the auction log.
 - **Dashboard:** score, next contest, your record and squad, recent results.
 - **Fixtures:** every match, filtered by contests, your teams or all; upcoming, waiting for a result, and played.
@@ -145,7 +146,7 @@ Then replace the root `index.html` and `assets/` with `frontend/dist/index.html`
 
 ## Testing
 
-`security-tests/attack.js` runs about 45 attack and functional checks against a local server and prints `SECURE` or `VULNERABLE` for each. Run it after any backend change. See [`security-tests/README.md`](security-tests/README.md) for the exact commands. It needs a throwaway database and test-only settings, so never run it against the live server.
+`security-tests/attack.js` runs about 81 attack and functional checks against a local server and prints `SECURE` or `VULNERABLE` for each. Run it after any backend change. See [`security-tests/README.md`](security-tests/README.md) for the exact commands. It needs a throwaway database and test-only settings, so never run it against the live server.
 
 Unit tests use Node's built-in test runner and need no server:
 
@@ -184,6 +185,7 @@ backend/
     services/liveScores.js  CricAPI client
     services/adminBootstrap.js  ADMIN_USERNAMES
     services/computerPlayer.js  how the computer opponent bids and picks
+    services/matchmaking.js     the "Find an opponent" waiting list
     server.js               Express, CORS, Socket.IO
   test/                     unit tests (node:test), run with npm test
 frontend/
@@ -220,6 +222,9 @@ All game routes need `Authorization: Bearer <token>`. Routes that take a `sessio
 | POST | `/api/game/session` | Create a game against a friend |
 | POST | `/api/game/session/computer` | Create a game against the computer (`difficulty`: `easy`, `normal` or `hard`) |
 | POST | `/api/game/session/join` | Join with an invite code |
+| POST | `/api/game/matchmaking/join` | Find an opponent: start searching, or get matched at once if someone is waiting |
+| GET | `/api/game/matchmaking/status` | Check in every 2 s while searching; otherwise shows how many players are searching |
+| POST | `/api/game/matchmaking/leave` | Stop searching |
 | GET | `/api/game/session` | Your current game |
 | POST | `/api/game/session/leave` | Leave (during a season only you leave; otherwise the game ends) |
 | POST | `/api/game/home-team` | Pick your free home team |
@@ -249,6 +254,7 @@ Connect with the token: `io(url, { auth: { token } })`. Clients can only join or
 | `match-result` | server to client | Points awarded for a match |
 | `state-update` | server to client | Something changed; refetch |
 | `player-joined`, `player-disconnected` | server to client | Opponent presence |
+| `match-found` | server to client | Your matchmaking game is ready. Sent on a private per-account channel that the server joins for you |
 
 ---
 

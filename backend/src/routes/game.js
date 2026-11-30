@@ -6,6 +6,8 @@ const { authMiddleware, requireAdmin } = require('../middleware/auth');
 const { IPL_TEAMS, MATCH_SCHEDULE } = require('../db/iplData');
 const { getEffectiveSchedule, getLiveDiagnostics } = require('../services/liveScores');
 const computer = require('../services/computerPlayer');
+const { createMatchmaker } = require('../services/matchmaking');
+const { createRateLimiter } = require('../middleware/rateLimit');
 
 const router = express.Router();
 const MAX_TEAMS = 5;
@@ -685,6 +687,7 @@ const createSessionTx = db.transaction((userId) => {
 router.post('/session', authMiddleware, allowFields([]), (req, res) => {
   try {
     const sessionId = createSessionTx(req.user.id);
+    matchmaker.leave(req.user.id);
     res.json({ session: getSessionState(sessionId, req.user.id) });
   } catch (err) {
     console.error(err);
@@ -720,6 +723,7 @@ router.post('/session/computer', authMiddleware, allowFields(['difficulty']), (r
       return res.status(400).json({ error: `Difficulty must be one of: ${computer.DIFFICULTIES.join(', ')}` });
     }
     const sessionId = createComputerSessionTx(req.user.id, difficulty);
+    matchmaker.leave(req.user.id);
     res.json({ session: getSessionState(sessionId, req.user.id) });
   } catch (err) {
     console.error(err);
@@ -753,12 +757,94 @@ router.post('/session/join', authMiddleware, allowFields(['inviteCode']), (req, 
 
     const result = joinSessionTx(inviteCode, req.user.id);
     if (result.error) return res.status(result.status).json({ error: result.error });
+    matchmaker.leave(req.user.id);
     if (result.joined) broadcast(req, result.sessionId, 'state-update', { event: 'player-joined-session' });
     res.json({ session: getSessionState(result.sessionId, req.user.id) });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Server error' });
   }
+});
+
+// ---------------------------------------------------------------------------
+// Matchmaking: "Find an opponent" pairs two strangers (services/matchmaking.js).
+// The browser only asks to start, check in or stop; the server alone decides who is paired.
+// ---------------------------------------------------------------------------
+const matchmaker = createMatchmaker();
+
+// Creates the game for a matched pair, both players in, auction ready for home-team picks.
+// One transaction; returns { sessionId }, or { busyUserId } if either is already in a game.
+const createMatchedSessionTx = db.transaction((waitingUserId, newUserId) => {
+  for (const userId of [waitingUserId, newUserId]) {
+    if (db.prepare(ACTIVE_SESSION_SQL).get(userId)) return { busyUserId: userId };
+  }
+  const id = uuidv4();
+  db.prepare('INSERT INTO game_sessions (id, status, invite_code, creator_id) VALUES (?, ?, ?, ?)')
+    .run(id, 'auction', newInviteCode(), waitingUserId);
+  db.prepare('INSERT INTO session_players (session_id, user_id, credits) VALUES (?, ?, ?)').run(id, waitingUserId, STARTING_CREDITS);
+  db.prepare('INSERT INTO session_players (session_id, user_id, credits) VALUES (?, ?, ?)').run(id, newUserId, STARTING_CREDITS);
+  upsertAuctionState(id, { currentTeamIndex: 0, activeTeamId: null, roundEndsAt: null, status: 'pending' });
+  return { sessionId: id };
+});
+
+// Rate limits per account: starting a search, and the 2-second check-ins.
+const matchmakingJoinLimit = createRateLimiter({
+  windowMs: 10 * 60 * 1000, max: 30, key: (req) => req.user.id,
+  message: 'Too many searches.',
+});
+const matchmakingStatusLimit = createRateLimiter({
+  windowMs: 60 * 1000, max: 120, key: (req) => req.user.id,
+  message: 'Checking too often.',
+});
+
+// POST /api/game/matchmaking/join - start searching (or get matched straight away)
+router.post('/matchmaking/join', authMiddleware, matchmakingJoinLimit, allowFields([]), (req, res) => {
+  try {
+    const userId = req.user.id;
+    if (db.prepare(ACTIVE_SESSION_SQL).get(userId)) {
+      return res.status(409).json({ error: "You're already in a game. Leave it first to find a new opponent." });
+    }
+    const result = matchmaker.join(userId, (waitingId, newId) => createMatchedSessionTx(waitingId, newId));
+    if (result.status === 'busy') {
+      return res.status(409).json({ error: "You're already in a game. Leave it first to find a new opponent." });
+    }
+    if (result.status === 'matched') {
+      // Tell the waiting player straight away on their private live channel (joined by the server).
+      req.app.get('io')?.to(`user:${result.opponentId}`).emit('match-found', { sessionId: result.sessionId });
+      return res.json({ status: 'matched', session: getSessionState(result.sessionId, userId) });
+    }
+    res.json({ status: 'searching', waitingSeconds: 0 });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// GET /api/game/matchmaking/status - the 2-second check-in while searching
+router.get('/matchmaking/status', authMiddleware, matchmakingStatusLimit, (req, res) => {
+  try {
+    const userId = req.user.id;
+    const game = db.prepare(ACTIVE_SESSION_SQL).get(userId);
+    if (game) {
+      matchmaker.leave(userId);
+      return res.json({ status: 'matched', session: getSessionState(game.id, userId) });
+    }
+    const me = matchmaker.checkIn(userId);
+    // Not searching: report how many players are waiting right now (a count only, no names), so the
+    // lobby can say "1 player is looking for a game". Anyone waiting gets matched with the next
+    // searcher at once, so a waiting player is always alone in the list.
+    if (!me) return res.json({ status: 'idle', searchingNow: matchmaker.count() });
+    res.json({ status: 'searching', waitingSeconds: Math.floor(me.waitingMs / 1000) });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// POST /api/game/matchmaking/leave - stop searching
+router.post('/matchmaking/leave', authMiddleware, allowFields([]), (req, res) => {
+  matchmaker.leave(req.user.id);
+  res.json({ status: 'idle' });
 });
 
 // GET /api/game/session - get current session

@@ -423,6 +423,48 @@ async function register(name) {
     lotsSeen[1] === 8 && lotsSeen[2] === 8 && iState.auction.status === 'completed',
     `first pass ${lotsSeen[1]} lots, last-chance pass ${lotsSeen[2]} lots, auction ${iState.auction.status}`);
 
+  // --- Find an opponent (matchmaking) ---------------------------------------------
+  r = await call('POST', '/game/matchmaking/join', null);
+  record('Matchmaking without logging in', r.status === 401, `HTTP ${r.status}`);
+  const K = await register(`kim_${tag}`);
+  const L = await register(`lee_${tag}`);
+  const M = await register(`mo_${tag}`);
+  r = await call('POST', '/game/matchmaking/join', K.token, { userId: L.user.id });
+  record('Matchmaking with extra fields (e.g. someone else\'s userId)', r.status === 400, `HTTP ${r.status} ${r.data?.error || ''}`);
+  const kSock = (await connect(K.token)).socket;
+  const kSaw = [];
+  kSock.on('match-found', (d) => kSaw.push(d));
+  const outsiderMatchEvents = [];
+  if (scRes.ok) scRes.socket.on('match-found', (d) => outsiderMatchEvents.push(d));
+  r = await call('POST', '/game/matchmaking/join', K.token);
+  const kFirst = r.data?.status;
+  r = await call('POST', '/game/matchmaking/join', K.token);
+  record('[functional] First searcher waits; searching twice keeps one place', kFirst === 'searching' && r.data?.status === 'searching', `first=${kFirst} again=${r.data?.status}`);
+  r = await call('POST', '/game/matchmaking/join', L.token);
+  const mSession = r.data?.session;
+  const msid = mSession?.session?.id;
+  const ids = (mSession?.players || []).map((p) => p.id).sort();
+  await sleep(500);
+  const kStatus = await call('GET', '/game/matchmaking/status', K.token);
+  record('[functional] Second searcher is matched with the first in one new game',
+    r.data?.status === 'matched' && mSession.session.status === 'auction' && ids.join() === [K.user.id, L.user.id].sort().join()
+      && kStatus.data?.status === 'matched' && kStatus.data.session.session.id === msid,
+    `second=${r.data?.status}, players match=${ids.join() === [K.user.id, L.user.id].sort().join()}, first sees ${kStatus.data?.status}`);
+  record('[functional] The waiting player is told instantly on their private channel', kSaw.length === 1 && kSaw[0].sessionId === msid,
+    `received ${kSaw.length} match-found event(s)`);
+  record('Other players never receive someone else\'s match-found', outsiderMatchEvents.length === 0, `outsider received ${outsiderMatchEvents.length}`);
+  kSock.close();
+  r = await call('POST', '/game/matchmaking/join', M.token);
+  const mWaits = r.data?.status === 'searching';
+  r = await call('GET', `/game/matches/${msid}`, M.token);
+  record('A third searcher is not added to a matched game, and cannot read it', mWaits && r.status === 403, `third=${mWaits ? 'searching' : 'other'}, reads game: HTTP ${r.status}`);
+  r = await call('POST', '/game/matchmaking/join', K.token);
+  record('Searching while already in a game', r.status === 409, `HTTP ${r.status} ${r.data?.error || ''}`);
+  await call('POST', '/game/matchmaking/leave', M.token);
+  r = await call('GET', '/game/matchmaking/status', M.token);
+  record('[functional] Stop searching takes you off the list', r.data?.status === 'idle' && r.data.searchingNow === 0, `status=${r.data?.status} searchingNow=${r.data?.searchingNow}`);
+  await call('POST', '/game/session/leave', K.token);
+
   // --- Leaving a two-player season ----------------------------------------------
   r = await call('POST', '/game/session/leave', A.token);
   const aMatches = await call('GET', `/game/matches/${sid}`, A.token);

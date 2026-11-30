@@ -114,6 +114,35 @@ export function GameProvider({ children }) {
     } finally { setLoading(false) }
   }
 
+  // While logged in without a game, listen on the private channel for "match-found" so a player
+  // waiting in matchmaking is taken to their game straight away (the 2 s check-in is the backup).
+  useEffect(() => {
+    if (!user || session) return
+    const socket = getSocket()
+    if (!socket.connected) socket.connect()
+    const onMatch = () => { fetchSession() }
+    socket.on('match-found', onMatch)
+    return () => { socket.off('match-found', onMatch) }
+  }, [user, session, fetchSession])
+
+  // Matchmaking ("Find an opponent"). The server decides who is paired; these only ask to start,
+  // check in (every 2 s while searching) or stop. A returned session means a match was found.
+  const findOpponent = async () => {
+    const r = await api.post('/game/matchmaking/join')
+    if (r.data.session) setSession(r.data.session)
+    return r.data
+  }
+
+  const checkSearch = async () => {
+    const r = await api.get('/game/matchmaking/status')
+    if (r.data.session) setSession(r.data.session)
+    return r.data
+  }
+
+  const stopSearching = async () => {
+    try { await api.post('/game/matchmaking/leave') } catch { /* dropped after 10 s anyway */ }
+  }
+
   // A game against the computer: 'easy' | 'normal' | 'hard'. The computer plays on the server.
   const createComputerSession = async (difficulty) => {
     setLoading(true)
@@ -198,6 +227,7 @@ export function GameProvider({ children }) {
     <GameContext.Provider value={{
       session, matches, loading, auctionLog, notifications,
       fetchSession, fetchMatches, createSession, createComputerSession, joinSession,
+      findOpponent, checkSearch, stopSearching,
       leaveSession,
       selectHomeTeam, placeBid, passTeam, finalizeAuction, processMatch, chooseSide,
       adminSetMatchResult, addNotification,

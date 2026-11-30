@@ -85,6 +85,13 @@ Socket events are emitted only after the transaction function returns. Two uniqu
     - a pass is final for that team and is stored as a 0 bid that never wins;
     - every bid pushes the deadline to at least 10 s away, inside the same transaction.
     Two bids arriving together are serialised by the transaction, so the second must beat the first or is refused. The computer's private limit (`auction_state.bot_max`) is never included in any response (tested).
+12. **Matchmaking with strangers** (30 Nov 2026).
+    - **Server decides the pairing.** The browser can only start searching, check in or stop. The body allows no fields, so nobody can pick an opponent or join someone else's search.
+    - **One transaction.** The match is created in a single transaction that first checks neither player is already in a game.
+    - **Private "match found".** The message goes to a per-account socket room that the server joins from the verified JWT. Clients still can't join rooms, and other players never receive it (tested).
+    - **What strangers can see.** Only each other's username, inside the game. Outside a game, the only public figure is how many players are currently searching (a count, no names).
+    - **Rate limits per account.** Searching and check-ins are rate limited.
+    - **No reporting yet.** Usernames are limited to letters, numbers and underscores. There is no way to report or block an offensive name; add that if the player count grows.
 
 ---
 
@@ -115,6 +122,7 @@ Automated in `security-tests/attack.js` (results from the final run):
 | Computer opponent | Signed token for the bot's id (HTTP and socket); outsider bids in a computer game; unknown difficulty; extra body fields | 401 + refused / 403 / 400 / 400 |
 | Open bidding | Bid that doesn't beat the highest; highest bidder bids again / passes; bid after the round ended; zero bid through `/bid`; pass with an amount; computer's limit in responses | 400 / 400 / 400 / 400 / 400 / 400 / never sent |
 | Leaving | Leaver reads the game afterwards; the other player keeps the game and keeps scoring | 403 / active, scoring |
+| Matchmaking | Without login; with another player's `userId` in the body; while already in a game; a third searcher reads the matched game; another player's socket gets `match-found` | 401 / 400 / 409 / 403 / nothing received |
 | Normal play (functional) | Join, home teams, bid | all 200 |
 
 Manual checks worth doing after deploy:
