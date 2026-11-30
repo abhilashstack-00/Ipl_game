@@ -10,15 +10,24 @@ const fs = require('fs')
 const dataDir = path.join(__dirname, 'backend/data')
 fs.mkdirSync(dataDir, { recursive: true })
 
-const Database = require(path.join(__dirname, 'backend/node_modules/better-sqlite3'))
+const Database = require(path.join(__dirname, 'backend/node_modules/libsql'))
 const bcrypt = require(path.join(__dirname, 'backend/node_modules/bcryptjs'))
 const { v4: uuidv4 } = require(path.join(__dirname, 'backend/node_modules/uuid'))
+
+// This script only edits the local database file. With Turso configured, the server uses the
+// Turso database instead, so changes made here would not show up: use ADMIN_USERNAMES there.
+require(path.join(__dirname, 'backend/node_modules/dotenv')).config({ path: path.join(__dirname, 'backend/.env') })
+if ((process.env.TURSO_DATABASE_URL || '').trim()) {
+  console.error('  ✗ backend/.env sets TURSO_DATABASE_URL, so the server uses Turso, not the local file this script edits.')
+  console.error('    Remove the Turso settings from backend/.env to use setup.js, or use ADMIN_USERNAMES for admins.')
+  process.exit(1)
+}
 
 const DB_PATH = path.join(dataDir, 'ipl_game.db')
 const db = new Database(DB_PATH)
 
-db.pragma('journal_mode = WAL')
-db.pragma('foreign_keys = ON')
+db.exec('PRAGMA journal_mode = WAL')
+db.exec('PRAGMA foreign_keys = ON')
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS users (

@@ -52,6 +52,22 @@ const hopsRaw = (process.env.TRUST_PROXY_HOPS || '').trim();
 const trustProxyHops = /^\d+$/.test(hopsRaw) ? Number(hopsRaw) : (process.env.RENDER === 'true' ? 1 : 0);
 app.set('trust proxy', trustProxyHops);
 
+// Logs requests slower than SLOW_REQUEST_MS (default 500 ms), so the hosting logs show whether
+// the database is fast enough. Only the method, the path with ids removed, the status and the
+// time are logged: no bodies, tokens, usernames or ids.
+const SLOW_REQUEST_MS = Number(process.env.SLOW_REQUEST_MS) > 0 ? Number(process.env.SLOW_REQUEST_MS) : 500;
+app.use((req, res, next) => {
+  const started = process.hrtime.bigint();
+  res.on('finish', () => {
+    const ms = Number((process.hrtime.bigint() - started) / 1000000n);
+    if (ms < SLOW_REQUEST_MS) return;
+    // originalUrl keeps the full path (routers shorten req.path); drop the query string and ids.
+    const route = (req.originalUrl || req.url).split('?')[0].replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/gi, ':id');
+    console.warn(`[slow] ${req.method} ${route} ${res.statusCode} ${ms} ms`);
+  });
+  next();
+});
+
 // Middleware
 app.use(cors(corsOptions));
 app.use(express.json());

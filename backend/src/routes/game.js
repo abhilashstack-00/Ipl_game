@@ -372,6 +372,17 @@ const syncAuctionState = db.transaction(function syncAuctionStateTx(sessionId) {
   }
 });
 
+// The auction page polls every second. Most polls change nothing, so check with plain reads first
+// and only open the (write) transaction when the auction should start or a round has run out.
+// With Turso this keeps polls on the fast local copy instead of a network round trip each time.
+function syncAuctionStateIfDue(sessionId) {
+  const auction = getAuctionState(sessionId);
+  const now = Math.floor(Date.now() / 1000);
+  const roundOver = auction?.status === 'running' && auction.round_ends_at && auction.round_ends_at <= now;
+  const mayStart = (!auction || auction.status === 'pending') && bothPlayersHaveHomeTeams(sessionId);
+  if (roundOver || mayStart) syncAuctionState(sessionId);
+}
+
 // Helper: get full session state
 function getSessionState(sessionId, userId) {
   const session = db.prepare('SELECT * FROM game_sessions WHERE id = ?').get(sessionId);
@@ -755,7 +766,7 @@ router.get('/session', authMiddleware, (req, res) => {
   try {
     const sessionRow = db.prepare(ACTIVE_SESSION_SQL).get(req.user.id);
     if (!sessionRow) return res.json({ session: null });
-    syncAuctionState(sessionRow.id);
+    if (sessionRow.status === 'auction') syncAuctionStateIfDue(sessionRow.id);
     res.json({ session: getSessionState(sessionRow.id, req.user.id) });
   } catch (err) {
     console.error(err);

@@ -1,17 +1,74 @@
-const Database = require('better-sqlite3');
+// The database driver is libsql: SQLite with the same synchronous API as better-sqlite3.
+//
+// Two modes:
+// - Local file (default, and for all tests): data/ipl_game.db, exactly like plain SQLite.
+// - Turso (when TURSO_DATABASE_URL is set, e.g. on Render): an "embedded replica". The server
+//   keeps a local copy in data/turso-replica.db for fast reads; every write, and every read
+//   inside a write transaction, goes to the Turso database, so data survives restarts.
+//   Render's disk is still wiped on restart, but the copy is simply downloaded again.
+const Database = require('libsql');
 const path = require('path');
-
-const DB_PATH = path.join(__dirname, '../../data/ipl_game.db');
 const fs = require('fs');
-fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 
-const db = new Database(DB_PATH);
+const DATA_DIR = path.join(__dirname, '../../data');
+fs.mkdirSync(DATA_DIR, { recursive: true });
 
-// Enable WAL for better concurrency
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
-// Wait for locks instead of failing immediately if another connection (e.g. setup.js) writes.
-db.pragma('busy_timeout = 5000');
+const TURSO_URL = (process.env.TURSO_DATABASE_URL || '').trim();
+const TURSO_TOKEN = (process.env.TURSO_AUTH_TOKEN || '').trim();
+if (TURSO_URL && !TURSO_TOKEN) {
+  throw new Error('TURSO_DATABASE_URL is set but TURSO_AUTH_TOKEN is missing. Set both, or neither for a local database.');
+}
+
+const usingTurso = !!TURSO_URL;
+const DB_PATH = path.join(DATA_DIR, usingTurso ? 'turso-replica.db' : 'ipl_game.db');
+
+let db;
+if (usingTurso) {
+  db = new Database(DB_PATH, { syncUrl: TURSO_URL, authToken: TURSO_TOKEN });
+  db.sync(); // download the latest copy before serving anything
+  console.log('[db] Using Turso (embedded replica)'); // never log the URL or token
+} else {
+  db = new Database(DB_PATH);
+  db.exec('PRAGMA journal_mode = WAL');
+  // Wait for locks instead of failing immediately if another connection (e.g. setup.js) writes.
+  db.exec('PRAGMA busy_timeout = 5000');
+}
+db.exec('PRAGMA foreign_keys = ON');
+
+// libsql adds a `_metadata` field to rows returned by get(); strip it so it never reaches clients.
+const stripMetadata = (row) => {
+  if (row && typeof row === 'object') delete row._metadata;
+  return row;
+};
+const rawPrepare = db.prepare.bind(db);
+db.prepare = usingTurso
+  // With Turso, a write statement prepared outside a transaction fails if it is run inside one
+  // ("InvalidParserState"). So each call prepares the statement again at the moment it runs.
+  ? (sql) => ({
+      run: (...args) => rawPrepare(sql).run(...args),
+      get: (...args) => stripMetadata(rawPrepare(sql).get(...args)),
+      all: (...args) => rawPrepare(sql).all(...args),
+    })
+  : (sql) => {
+      const statement = rawPrepare(sql);
+      const rawGet = statement.get.bind(statement);
+      statement.get = (...args) => stripMetadata(rawGet(...args));
+      return statement;
+    };
+
+// better-sqlite3 allowed a transaction inside another (as a savepoint); libsql refuses.
+// The game code nests them (e.g. the auction sync runs inside the bid transaction), so a
+// transaction started while one is already open simply runs as part of the outer one.
+// An error anywhere still rolls back the whole outer transaction, which is what the code expects.
+const rawTransaction = db.transaction.bind(db);
+db.transaction = (fn) => {
+  const runInTransaction = rawTransaction(fn);
+  return function transactional(...args) {
+    return db.inTransaction ? fn.apply(this, args) : runInTransaction.apply(this, args);
+  };
+};
+
+db.usingTurso = usingTurso;
 
 function init() {
   db.exec(`

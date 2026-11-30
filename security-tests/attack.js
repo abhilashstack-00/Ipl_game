@@ -352,6 +352,9 @@ async function register(name) {
   r = await call('GET', '/game/session', H.token);
   record("The computer's secret limit is never sent to the player", !/bot_max|maxBid/.test(JSON.stringify(r.data)),
     `highest bid visible: ${JSON.stringify(r.data?.session?.auction?.highBid)}`);
+  const meResp = await call('GET', '/auth/me', H.token);
+  record('Database driver details never reach responses', !/_metadata|password_hash/.test(JSON.stringify(r.data) + JSON.stringify(meResp.data)),
+    'checked the game state and /auth/me');
 
   // Play the rest: raise by 1 up to base price + 3 (keeping 1 credit per empty slot), else pass.
   // The computer answers every raise straight away, or drops out.

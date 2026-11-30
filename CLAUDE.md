@@ -8,7 +8,7 @@ Two-player IPL fantasy game, against a friend or the computer. Players auction r
 
 ## Stack
 - **Frontend** (`frontend/`): React 18, Vite 5, React Router 6 (HashRouter), Tailwind 3, axios, socket.io-client, lucide-react (icons, pinned)
-- **Backend** (`backend/`): Node + Express 4, better-sqlite3 (WAL), JWT (jsonwebtoken + bcryptjs), Socket.IO 4
+- **Backend** (`backend/`): Node + Express 4, libsql (SQLite with a better-sqlite3-style sync API; local file or Turso), JWT (jsonwebtoken + bcryptjs), Socket.IO 4
 - Plain JavaScript, no TypeScript. CommonJS in the backend, ES modules in the frontend.
 
 ## Run locally
@@ -31,7 +31,16 @@ Vite proxies `/api` and `/socket.io` to `localhost:3002`.
 - `backend/src/middleware/rateLimit.js`: in-memory rate limiter used by `routes/auth.js`. Failed logins: 10 per 15 min per IP+username, 50 per 15 min per IP. Registrations: 20 accounts per hour per IP. Keyed on `req.ip`, so `trust proxy` in `server.js` must match the proxy hops (1 on Render via `RENDER=true`, override with `TRUST_PROXY_HOPS`). The Admin page's "Server checks" shows the IP the server sees.
 - `backend/src/services/adminBootstrap.js`: `ADMIN_USERNAMES` env var, applied at startup and at registration
 - `backend/src/services/computerPlayer.js`: the computer opponent's decisions as pure functions (`decideBid`, `pickHomeTeam`, `pickSide`), unit tested. The computer is a per-game `users` row with `role = 'bot'`, password hash `'!'`; login, `verifyTokenAndLoadUser` (HTTP and sockets), `ADMIN_USERNAMES` and `setup.js` all refuse or skip bots. Its opening bid is written inside the transaction that opens each round (`openRound`), and its answers inside the player's bid transaction (`computerResponds`). Its side choice, and a departed player's, is filled in by `fillAutomaticSideChoices` on `GET /matches`.
-- `backend/src/db/database.js`: schema and in-place migrations (`ALTER TABLE` guarded by `PRAGMA table_info`)
+- `backend/src/db/database.js`: opens the database, then schema and in-place migrations (`ALTER TABLE` guarded by `PRAGMA table_info`). Two modes:
+  - No `TURSO_DATABASE_URL`: local file `backend/data/ipl_game.db` (local play and all tests).
+  - With `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` (Render): an embedded replica at `data/turso-replica.db`, synced at startup. Reads are local; writes and every statement inside a write transaction go to Turso, so keep Turso in the server's region (Render Oregon = AWS us-west-2).
+  - It patches three libsql differences:
+    - `get()` rows lose libsql's `_metadata` field;
+    - a nested `db.transaction()` joins the outer one, because libsql refuses nesting;
+    - in Turso mode `prepare()` re-prepares on every call, because a write statement prepared outside a transaction fails inside one (`InvalidParserState`).
+  - Only `run`/`get`/`all` are available on statements. Use `db.exec('PRAGMA ...')`, not `db.pragma()`.
+  - `setup.js` refuses to run when Turso is configured; use `ADMIN_USERNAMES`.
+- `backend/src/server.js` also logs `[slow] METHOD /path status ms` for requests over `SLOW_REQUEST_MS` (500), with ids stripped.
 - `backend/src/db/iplData.js`: teams and the static IPL 2026 schedule
 - `frontend/src/context/GameContext.jsx`: API calls and socket listeners (incl. `chooseSide` for matches where one player owns both teams)
 - `frontend/src/index.css` + `tailwind.config.js`: the two themes. Light = "scorebook", dark = "floodlight". Colours are CSS variables (`--c-*`) exposed as Tailwind colours (`bg-surface`, `text-ink`, `text-muted`, `bg-primary`, `text-accent`, `text-win/loss/draw`); fonts via `display`/`score` classes. `ThemeContext.jsx` toggles `data-theme`; `index.html` sets it before React loads.
@@ -54,7 +63,7 @@ These were added after an audit. Several were exploitable before. Keep them true
 ## Testing
 `security-tests/attack.js` runs about 71 attack and functional checks against a local server. See `security-tests/README.md`. Run it after any backend change; every line should say `SECURE`. The rate-limit checks run last because they lock the test IP out of logins.
 Unit tests use Node's built-in `node:test` (no extra dependency): `cd backend && npm test` runs `backend/test/*.test.js`. They fake `fetch` and the clock, so they need no server or network.
-Use a throwaway database: `rm -rf backend/data` first, and start the server with `PORT=3101 ALLOW_TEST_HELPER=true TEST_ROUND_SECONDS=2`. Pass the same `ADMIN_USERNAMES` to the server and the harness to include the admin-bootstrap checks. `TEST_ROUND_SECONDS` (1-20) shortens auction rounds and is ignored unless `ALLOW_TEST_HELPER=true`.
+Use a throwaway database: keep the Turso lines in `backend/.env` commented out, `rm -rf backend/data` first, and start the server with `PORT=3101 ALLOW_TEST_HELPER=true TEST_ROUND_SECONDS=2`. Pass the same `ADMIN_USERNAMES` to the server and the harness to include the admin-bootstrap checks. `TEST_ROUND_SECONDS` (1-20) shortens auction rounds and is ignored unless `ALLOW_TEST_HELPER=true`.
 
 ## Auction rules (server-side, `routes/game.js`)
 - Each player picks one free home team, first come first served (a taken team is refused; there is no home-team bidding war any more). Against the computer, it picks straight after the player.
@@ -66,19 +75,19 @@ Use a throwaway database: `rm -rf backend/data` first, and start the server with
 - Leaving: during a season with another human still playing, only the leaver leaves (`session_players.left_at`; they lose access, their teams stay in play, their side choices are made automatically). Otherwise (waiting, auction, computer game, or the last human) the game ends for everyone.
 
 ## Deploy
-- **Backend (Render):** root `backend`, build `npm install`, start `npm start`. Env: `JWT_SECRET`, `FRONTEND_URLS` (origins only, e.g. `https://abhilashstack-00.github.io`), `ADMIN_USERNAMES` (the owner's username; free tier has no shell for `setup.js`), optional `LIVE_MATCH_PROVIDER=cricapi` + `CRICAPI_KEY`. Optional tuning (defaults fit the free tier): `CRICAPI_DAILY_LIMIT`, `LIVE_ACTIVE_REFRESH_MIN`, `LIVE_IDLE_REFRESH_HOURS`, `TRUST_PROXY_HOPS`. `LIVE_CACHE_MS` is no longer used.
+- **Backend (Render):** root `backend`, build `npm install`, start `npm start`. Env: `JWT_SECRET`, `FRONTEND_URLS` (origins only, e.g. `https://abhilashstack-00.github.io`), `ADMIN_USERNAMES` (the owner's username; free tier has no shell for `setup.js`), `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` (Turso database in AWS us-west-2, matching Render Oregon; without them the DB is wiped on every restart), optional `LIVE_MATCH_PROVIDER=cricapi` + `CRICAPI_KEY`. Optional tuning (defaults fit the free tier): `CRICAPI_DAILY_LIMIT`, `LIVE_ACTIVE_REFRESH_MIN`, `LIVE_IDLE_REFRESH_HOURS`, `TRUST_PROXY_HOPS`. `LIVE_CACHE_MS` is no longer used.
 - **Frontend:** `frontend/.env.production` needs `VITE_API_URL` and `VITE_SOCKET_URL` set to the Render URL. GitHub Pages currently serves the **built** `index.html` + `assets/` from the repo root on `main`. After a frontend change, rebuild and replace the root `assets/` and `index.html`, or move to a GitHub Actions deploy.
 - Deploy backend and frontend together. The old frontend sends winners, which the new backend rejects.
 
-## Status (as of 29 Nov 2026)
+## Status (as of 30 Nov 2026)
 - The security upgrade is **live** (pushed 21 Nov 2026; history was rewritten that day to drop AI co-author lines, so older hashes no longer exist). Render runs it with `JWT_SECRET`, `ADMIN_USERNAMES`, `FRONTEND_URLS` and `ALLOW_TEST_HELPER=false`; GitHub Pages serves the rebuilt frontend.
-- The admin page (`#/admin`) was added afterwards. The owner registers their admin account after every Render restart (the DB is wiped).
+- The admin page (`#/admin`) was added afterwards. Until Render has the Turso settings, the owner registers their admin account after every Render restart (the DB is wiped).
 - Redesign (21 Nov 2026): light and dark themes, new layout for every page, "pick your side" UI, server wake-up screen. Removed: the global leaderboard page and `GET /api/game/leaderboard` (it listed every account), the old Squads page (merged into Head-to-head), admin buttons and "Apply result" on the fixtures page.
 - The static schedule in `iplData.js` only covers 30 matches up to 20 Apr 2026; later fixtures come only from the live feed.
 - Build plan (agreed 29 Nov 2026, ordered for a resume-ready demo, then the 2027 season):
   1. **Quick fixes (done 29 Nov 2026):** login/register rate limits, live feed call budget, `npm audit fix` + express 4.22.3. Remaining advisories are moderate and unused at runtime: minimatch (nodemon, dev only) and uuid (the bug is in v3/v5/v6 with a buffer; we only call v4).
   2. **Play the computer + head-to-head fixes (done 29 Nov 2026; open bidding added 30 Nov 2026):** computer opponent (Easy/Normal/Hard), pass button, rounds end once both have decided, last-chance pass for unsold teams, per-game scores, leaving ends the game only for the leaver, the unreachable home-team bidding war removed. See "Auction rules".
-  3. **Turso:** Render's free disk is wiped on restart, so accounts and games are lost. Use `libsql` (better-sqlite3-compatible) with an embedded replica when `TURSO_DATABASE_URL`/`TURSO_AUTH_TOKEN` are set; local dev keeps the plain file. Check `db.transaction()` behaviour first. Add a `season` column.
+  3. **Turso (code done 30 Nov 2026):** libsql driver, local file by default, embedded replica when the Turso settings are set. Verified: 72/72 checks locally; 64/64 against a Turso test database (the 8 skipped need `setup.js` or 2 s rounds). Timing from India to a Mumbai Turso database: bid ~3.8 s, pass ~5.5 s, polls 15 ms (about 120 ms per remote statement, 30-45 statements per bid/pass). The live database must be in us-west-2 next to Render; check `[slow]` lines in Render logs after switching. If writes are still slow, reduce the statements inside the bid/pass transactions (do validation reads before `BEGIN`). The `season` column was deferred until the 2027 schedule is loaded.
   4. Season picks + global rank (4 teams, 60-credit budget, captain, opt-in display names), 5. reviewer polish (CI, README screenshots, demo account), 6. matchday predictions, 7. friend leagues, 8. player auction.
 - Also open: an accessibility pass with a screen reader (labels and focus are in place; not tested with real assistive tech).
 
