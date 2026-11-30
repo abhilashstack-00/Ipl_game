@@ -58,12 +58,16 @@ app.set('trust proxy', trustProxyHops);
 const SLOW_REQUEST_MS = Number(process.env.SLOW_REQUEST_MS) > 0 ? Number(process.env.SLOW_REQUEST_MS) : 500;
 app.use((req, res, next) => {
   const started = process.hrtime.bigint();
+  const before = { ...db.stats };
   res.on('finish', () => {
     const ms = Number((process.hrtime.bigint() - started) / 1000000n);
     if (ms < SLOW_REQUEST_MS) return;
     // originalUrl keeps the full path (routers shorten req.path); drop the query string and ids.
     const route = (req.originalUrl || req.url).split('?')[0].replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/gi, ':id');
-    console.warn(`[slow] ${req.method} ${route} ${res.statusCode} ${ms} ms`);
+    const calls = db.stats.calls - before.calls;
+    const dbMs = Math.round(db.stats.ms - before.ms);
+    const pending = db.backup ? `, ${db.backup.status().pending} writes waiting for Turso` : '';
+    console.warn(`[slow] ${req.method} ${route} ${res.statusCode} ${ms} ms (db: ${calls} calls, ${dbMs} ms${pending})`);
   });
   next();
 });
@@ -151,3 +155,20 @@ server.listen(PORT, () => {
 ╚══════════════════════════════════════╝
   `);
 });
+
+// On a normal shutdown (Render sends SIGTERM before a restart or redeploy), stop taking requests
+// and finish sending queued writes to Turso, so nothing played in the last moments is lost.
+let shuttingDown = false;
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[server] ${signal} received, shutting down`);
+  server.close();
+  if (db.backup) {
+    const done = await db.backup.drain(20000);
+    console.log(done ? '[backup] All writes sent to Turso' : `[backup] Gave up waiting: ${db.backup.status().pending} writes not sent`);
+  }
+  process.exit(0);
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));

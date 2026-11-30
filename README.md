@@ -117,7 +117,7 @@ The backend runs on Render and the site on GitHub Pages. Always deploy both toge
 | `FRONTEND_URLS` | `https://abhilashstack-00.github.io` (origin only, no path) |
 | `ADMIN_USERNAMES` | Your admin username |
 | `ALLOW_TEST_HELPER` | `false`, or leave it out |
-| `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | Your Turso database's URL and a read/write token. Create the database in the same region as the Render service (Oregon = AWS us-west-2). Without these, everything is wiped on each restart |
+| `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | Your Turso database's URL and a read/write token. Turso keeps the backup; put it near the Render service (Oregon = AWS us-west-2). Without these, everything is wiped on each restart |
 | `LIVE_MATCH_PROVIDER`, `CRICAPI_KEY` | `cricapi` and your key, for live results |
 | `CRICAPI_DAILY_LIMIT`, `LIVE_ACTIVE_REFRESH_MIN`, `LIVE_IDLE_REFRESH_HOURS` | Optional. The defaults (90 calls a day, every 20 min on match days, every 6 h otherwise) fit CricAPI's free 100 calls a day |
 | `TRUST_PROXY_HOPS` | Optional. Leave it out on Render. Login rate limits need each player's real IP; check the Admin page's "Server checks" after deploying |
@@ -138,8 +138,8 @@ Then replace the root `index.html` and `assets/` with `frontend/dist/index.html`
 ### Free-tier notes
 
 - Render's free server sleeps when idle. The first visit shows "Waking up the game server" for up to a minute.
-- Render's free disk is wiped on every restart or redeploy. With the Turso settings, accounts and games live in Turso and survive; the server just downloads a fresh copy when it starts. Without them, everything is lost each time.
-- Every write goes to Turso, so Render and Turso must be in the same region. Requests slower than half a second show up in the Render logs as `[slow]`.
+- Render's free disk is wiped on every restart or redeploy. With the Turso settings, the game still runs on a fast local file, but every change is also copied to Turso in the background. When the server starts, it first copies everything back from Turso, so accounts and games survive. Without the settings, everything is lost each time.
+- The Admin page shows whether the backup is up to date. Requests slower than half a second show up in the Render logs as `[slow]`.
 
 ---
 
@@ -161,7 +161,7 @@ cd backend && npm test
 |---|---|
 | Frontend | React 18, React Router 6 (hash routing), Vite 5, Tailwind CSS 3, lucide-react icons |
 | Backend | Node.js, Express 4 |
-| Database | SQLite through libsql: a local file for development and tests, Turso (hosted) in production |
+| Database | SQLite through libsql, always a local file; in production every change is also backed up to Turso (hosted) |
 | Auth | JWT (jsonwebtoken) and bcrypt password hashes |
 | Real-time | Socket.IO 4 |
 | Live results | CricAPI (optional) |
@@ -173,7 +173,9 @@ cd backend && npm test
 ```
 backend/
   src/
-    db/database.js          opens the local file or Turso; schema and migrations
+    db/database.js          opens the database; schema and migrations
+    db/tursoBackup.js       copies every change to Turso in the background
+    db/restoreFromTurso.js  copies Turso back into a fresh local file at startup
     db/iplData.js           teams and the built-in schedule
     middleware/auth.js      JWT checks, admin check
     middleware/rateLimit.js login and sign-up rate limits

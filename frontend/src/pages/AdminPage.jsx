@@ -206,6 +206,21 @@ export default function AdminPage() {
           <section aria-labelledby="server-heading">
             <SectionHeading id="server-heading">Server checks</SectionHeading>
             <dl className="card divide-rows text-sm">
+              <div className="px-4 py-3">
+                <div className="flex justify-between gap-4">
+                  <dt className="text-ink-2">Backup to Turso</dt>
+                  <dd className={`text-right ${!data.backup ? 'text-loss' : data.backup.lastError && data.backup.pending ? 'text-loss' : ''}`}>
+                    {!data.backup ? 'Off'
+                      : data.backup.pending === 0 ? 'Up to date'
+                      : `${data.backup.pending} write${data.backup.pending === 1 ? '' : 's'} waiting`}
+                  </dd>
+                </div>
+                <p className="text-xs text-muted mt-1">
+                  {!data.backup
+                    ? 'No Turso settings on the server, so all accounts and games are lost when it restarts.'
+                    : `Every change is copied to Turso in the background.${data.backup.skipped ? ` ${data.backup.skipped} write(s) were refused by Turso; check the server logs.` : ''}${data.backup.lastError && data.backup.pending ? ` Last problem: ${data.backup.lastError}` : ''}`}
+                </p>
+              </div>
               {data.live?.enabled && (
                 <div className="flex justify-between gap-4 px-4 py-3">
                   <dt className="text-ink-2">Live feed calls today</dt>

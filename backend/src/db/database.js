@@ -1,14 +1,20 @@
 // The database driver is libsql: SQLite with the same synchronous API as better-sqlite3.
 //
-// Two modes:
-// - Local file (default, and for all tests): data/ipl_game.db, exactly like plain SQLite.
-// - Turso (when TURSO_DATABASE_URL is set, e.g. on Render): an "embedded replica". The server
-//   keeps a local copy in data/turso-replica.db for fast reads; every write, and every read
-//   inside a write transaction, goes to the Turso database, so data survives restarts.
-//   Render's disk is still wiped on restart, but the copy is simply downloaded again.
+// The game always runs on a local SQLite file, so no request ever waits on the network.
+// - Without Turso settings (local play and all tests): backend/data/ipl_game.db.
+// - With TURSO_DATABASE_URL + TURSO_AUTH_TOKEN (Render): on startup the whole Turso database
+//   is copied into a fresh local file (data/turso-primary.db); after that every committed write
+//   is also sent to Turso in the background (tursoBackup.js). Render's disk is wiped on restart,
+//   but the next startup simply copies everything back from Turso.
+//
+// An earlier version read and wrote through Turso directly ("embedded replica" mode). Every write,
+// and every read inside a transaction, waited on the network and blocked the whole server, so one
+// slow request froze the game for everyone. Don't go back to that.
 const Database = require('libsql');
 const path = require('path');
 const fs = require('fs');
+const { spawnSync } = require('child_process');
+const { createTursoBackup } = require('./tursoBackup');
 
 const DATA_DIR = path.join(__dirname, '../../data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -18,22 +24,85 @@ const TURSO_TOKEN = (process.env.TURSO_AUTH_TOKEN || '').trim();
 if (TURSO_URL && !TURSO_TOKEN) {
   throw new Error('TURSO_DATABASE_URL is set but TURSO_AUTH_TOKEN is missing. Set both, or neither for a local database.');
 }
-
 const usingTurso = !!TURSO_URL;
-const DB_PATH = path.join(DATA_DIR, usingTurso ? 'turso-replica.db' : 'ipl_game.db');
 
-let db;
+const DB_PATH = path.join(DATA_DIR, usingTurso ? 'turso-primary.db' : 'ipl_game.db');
+
+// With Turso: copy the whole Turso database into a fresh local file before anything else, in a
+// separate short-lived process (restoreFromTurso.js). If that fails, the server doesn't start,
+// rather than starting empty and then backing that empty state up over the real data.
 if (usingTurso) {
-  db = new Database(DB_PATH, { syncUrl: TURSO_URL, authToken: TURSO_TOKEN });
-  db.sync(); // download the latest copy before serving anything
-  console.log('[db] Using Turso (embedded replica)'); // never log the URL or token
-} else {
-  db = new Database(DB_PATH);
-  db.exec('PRAGMA journal_mode = WAL');
-  // Wait for locks instead of failing immediately if another connection (e.g. setup.js) writes.
-  db.exec('PRAGMA busy_timeout = 5000');
+  for (const f of fs.readdirSync(DATA_DIR)) {
+    if (f.startsWith('turso-download-')) {
+      try { fs.rmSync(path.join(DATA_DIR, f), { force: true }); } catch { /* still locked: try next time */ }
+    }
+  }
+  const result = spawnSync(process.execPath, [path.join(__dirname, 'restoreFromTurso.js'), DB_PATH], {
+    env: process.env,
+    stdio: 'inherit',
+    timeout: 120000,
+  });
+  if (result.status !== 0) {
+    throw new Error('Could not copy the database from Turso at startup (see the [db] line above). Not starting with an empty database.');
+  }
 }
+
+const db = new Database(DB_PATH);
+db.exec('PRAGMA journal_mode = WAL');
+// Wait for locks instead of failing immediately if another connection (e.g. setup.js) writes.
+db.exec('PRAGMA busy_timeout = 5000');
 db.exec('PRAGMA foreign_keys = ON');
+
+const backup = usingTurso ? createTursoBackup({ url: TURSO_URL, authToken: TURSO_TOKEN }) : null;
+if (backup) console.log('[db] Using a local copy, backed up to Turso in the background');
+
+// --- Capturing writes for the backup -------------------------------------------------------------
+// Writes made inside a transaction are held until it commits, then sent as one batch; if the
+// transaction throws (and rolls back), they are dropped. Writes outside a transaction go one by one.
+let txWrites = null;
+const toArg = (v) => (v === undefined ? null : v);
+function captureWrite(sql, args) {
+  if (!backup) return;
+  const statement = { sql, args: args.map(toArg) };
+  if (txWrites) txWrites.push(statement);
+  else backup.enqueueStatements([statement]);
+}
+// Only statements that change data or schema are copied. In particular libsql's own transaction()
+// runs exec('BEGIN') / exec('COMMIT') through this same function, and those must never be sent:
+// the transaction's writes already go as one all-or-nothing batch.
+const COPIED_SCRIPT = /^\s*(CREATE|ALTER|DROP|INSERT|UPDATE|DELETE|REPLACE)\b/i;
+function captureScript(sql) {
+  if (!backup || !COPIED_SCRIPT.test(sql)) return;
+  if (txWrites) txWrites.push({ script: sql });
+  else backup.enqueueScript(sql);
+}
+// Sends a committed transaction's writes in order: consecutive statements as one batch.
+function flushTransaction(writes) {
+  let batch = [];
+  for (const w of writes) {
+    if (w.script) {
+      backup.enqueueStatements(batch);
+      batch = [];
+      backup.enqueueScript(w.script);
+    } else {
+      batch.push(w);
+    }
+  }
+  backup.enqueueStatements(batch);
+}
+
+// Running totals, so slow requests can report how many database calls they made and how long
+// those took (server.js logs them).
+const stats = { calls: 0, ms: 0 };
+function timed(fn) {
+  const started = process.hrtime.bigint();
+  try {
+    return fn();
+  } finally {
+    stats.calls += 1;
+    stats.ms += Number(process.hrtime.bigint() - started) / 1e6;
+  }
+}
 
 // libsql adds a `_metadata` field to rows returned by get(); strip it so it never reaches clients.
 const stripMetadata = (row) => {
@@ -41,20 +110,27 @@ const stripMetadata = (row) => {
   return row;
 };
 const rawPrepare = db.prepare.bind(db);
-db.prepare = usingTurso
-  // With Turso, a write statement prepared outside a transaction fails if it is run inside one
-  // ("InvalidParserState"). So each call prepares the statement again at the moment it runs.
-  ? (sql) => ({
-      run: (...args) => rawPrepare(sql).run(...args),
-      get: (...args) => stripMetadata(rawPrepare(sql).get(...args)),
-      all: (...args) => rawPrepare(sql).all(...args),
-    })
-  : (sql) => {
-      const statement = rawPrepare(sql);
-      const rawGet = statement.get.bind(statement);
-      statement.get = (...args) => stripMetadata(rawGet(...args));
-      return statement;
-    };
+db.prepare = (sql) => {
+  const statement = rawPrepare(sql);
+  const rawGet = statement.get.bind(statement);
+  const rawRun = statement.run.bind(statement);
+  const rawAll = statement.all.bind(statement);
+  statement.get = (...args) => timed(() => stripMetadata(rawGet(...args)));
+  statement.all = (...args) => timed(() => rawAll(...args));
+  statement.run = (...args) => {
+    const result = timed(() => rawRun(...args));
+    captureWrite(sql, args); // only after the write succeeded locally
+    return result;
+  };
+  return statement;
+};
+
+const rawExec = db.exec.bind(db);
+db.exec = (sql) => {
+  const result = rawExec(sql);
+  captureScript(sql);
+  return result;
+};
 
 // better-sqlite3 allowed a transaction inside another (as a savepoint); libsql refuses.
 // The game code nests them (e.g. the auction sync runs inside the bid transaction), so a
@@ -64,10 +140,23 @@ const rawTransaction = db.transaction.bind(db);
 db.transaction = (fn) => {
   const runInTransaction = rawTransaction(fn);
   return function transactional(...args) {
-    return db.inTransaction ? fn.apply(this, args) : runInTransaction.apply(this, args);
+    if (db.inTransaction) return fn.apply(this, args);
+    txWrites = [];
+    try {
+      const result = runInTransaction.apply(this, args);
+      const writes = txWrites;
+      txWrites = null;
+      if (backup) flushTransaction(writes);
+      return result;
+    } catch (err) {
+      txWrites = null; // rolled back locally, so nothing to send
+      throw err;
+    }
   };
 };
 
+db.stats = stats;
+db.backup = backup;
 db.usingTurso = usingTurso;
 
 function init() {

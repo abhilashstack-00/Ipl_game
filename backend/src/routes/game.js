@@ -1250,7 +1250,8 @@ router.get('/admin/matches', authMiddleware, requireAdmin, async (req, res) => {
     });
 
     // clientIp lets the admin check that rate limits see real client IPs behind Render's proxy.
-    res.json({ today, matches, live: getLiveDiagnostics(), clientIp: req.ip || null });
+    // backup: null when there is no Turso backup (the data is wiped on restart).
+    res.json({ today, matches, live: getLiveDiagnostics(), clientIp: req.ip || null, backup: db.backup ? db.backup.status() : null });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Server error' });

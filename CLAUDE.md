@@ -31,16 +31,19 @@ Vite proxies `/api` and `/socket.io` to `localhost:3002`.
 - `backend/src/middleware/rateLimit.js`: in-memory rate limiter used by `routes/auth.js`. Failed logins: 10 per 15 min per IP+username, 50 per 15 min per IP. Registrations: 20 accounts per hour per IP. Keyed on `req.ip`, so `trust proxy` in `server.js` must match the proxy hops (1 on Render via `RENDER=true`, override with `TRUST_PROXY_HOPS`). The Admin page's "Server checks" shows the IP the server sees.
 - `backend/src/services/adminBootstrap.js`: `ADMIN_USERNAMES` env var, applied at startup and at registration
 - `backend/src/services/computerPlayer.js`: the computer opponent's decisions as pure functions (`decideBid`, `pickHomeTeam`, `pickSide`), unit tested. The computer is a per-game `users` row with `role = 'bot'`, password hash `'!'`; login, `verifyTokenAndLoadUser` (HTTP and sockets), `ADMIN_USERNAMES` and `setup.js` all refuse or skip bots. Its opening bid is written inside the transaction that opens each round (`openRound`), and its answers inside the player's bid transaction (`computerResponds`). Its side choice, and a departed player's, is filled in by `fillAutomaticSideChoices` on `GET /matches`.
-- `backend/src/db/database.js`: opens the database, then schema and in-place migrations (`ALTER TABLE` guarded by `PRAGMA table_info`). Two modes:
-  - No `TURSO_DATABASE_URL`: local file `backend/data/ipl_game.db` (local play and all tests).
-  - With `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` (Render): an embedded replica at `data/turso-replica.db`, synced at startup. Reads are local; writes and every statement inside a write transaction go to Turso, so keep Turso in the server's region (Render Oregon = AWS us-west-2).
-  - It patches three libsql differences:
-    - `get()` rows lose libsql's `_metadata` field;
-    - a nested `db.transaction()` joins the outer one, because libsql refuses nesting;
-    - in Turso mode `prepare()` re-prepares on every call, because a write statement prepared outside a transaction fails inside one (`InvalidParserState`).
+- `backend/src/db/database.js`: opens the database, then schema and in-place migrations (`ALTER TABLE` guarded by `PRAGMA table_info`). The game **always runs on a local SQLite file**; no request waits on the network.
+  - No `TURSO_DATABASE_URL`: `backend/data/ipl_game.db` (local play and all tests).
+  - With `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` (Render), Turso is a backup:
+    - At startup, `restoreFromTurso.js` runs as a separate short process. It copies the whole Turso database into a fresh `data/turso-primary.db`. If that fails, the server refuses to start rather than starting empty.
+    - After that, every committed write is queued and sent to Turso in the background by `tursoBackup.js` (`@libsql/client`), in order; a transaction's writes go as one all-or-nothing batch.
+    - On SIGTERM/SIGINT, `server.js` waits up to 20 s for the queue to empty. A crash can lose the last unsent writes (normally under a second of play).
+    - The Admin page shows "Backup to Turso".
+  - **Do not go back to "embedded replica" mode** (reading and writing through Turso). It was tried on 30 Nov 2026: every write and every read inside a transaction waited on the network, the sync driver blocked the whole server, and the live site froze. Even `/health` timed out.
+  - Write capture: statement `run()` calls, plus `exec()` scripts that start with CREATE/ALTER/DROP/INSERT/UPDATE/DELETE/REPLACE. libsql's `transaction()` calls `exec('BEGIN'/'COMMIT')` internally, and those must never be forwarded. Statements must be deterministic so Turso ends up identical. Values computed in JS (ids, times) are fine. SQL `strftime('now')` defaults only differ by a moment.
+  - It patches two libsql differences: `get()` rows lose libsql's `_metadata` field, and a nested `db.transaction()` joins the outer one (libsql refuses nesting).
   - Only `run`/`get`/`all` are available on statements. Use `db.exec('PRAGMA ...')`, not `db.pragma()`.
   - `setup.js` refuses to run when Turso is configured; use `ADMIN_USERNAMES`.
-- `backend/src/server.js` also logs `[slow] METHOD /path status ms` for requests over `SLOW_REQUEST_MS` (500), with ids stripped.
+- `backend/src/server.js` also logs `[slow] METHOD /path status ms (db: calls, ms, writes waiting for Turso)` for requests over `SLOW_REQUEST_MS` (500), with ids stripped.
 - `backend/src/db/iplData.js`: teams and the static IPL 2026 schedule
 - `frontend/src/context/GameContext.jsx`: API calls and socket listeners (incl. `chooseSide` for matches where one player owns both teams)
 - `frontend/src/index.css` + `tailwind.config.js`: the two themes. Light = "scorebook", dark = "floodlight". Colours are CSS variables (`--c-*`) exposed as Tailwind colours (`bg-surface`, `text-ink`, `text-muted`, `bg-primary`, `text-accent`, `text-win/loss/draw`); fonts via `display`/`score` classes. `ThemeContext.jsx` toggles `data-theme`; `index.html` sets it before React loads.
@@ -75,7 +78,7 @@ Use a throwaway database: keep the Turso lines in `backend/.env` commented out, 
 - Leaving: during a season with another human still playing, only the leaver leaves (`session_players.left_at`; they lose access, their teams stay in play, their side choices are made automatically). Otherwise (waiting, auction, computer game, or the last human) the game ends for everyone.
 
 ## Deploy
-- **Backend (Render):** root `backend`, build `npm install`, start `npm start`. Env: `JWT_SECRET`, `FRONTEND_URLS` (origins only, e.g. `https://abhilashstack-00.github.io`), `ADMIN_USERNAMES` (the owner's username; free tier has no shell for `setup.js`), `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` (Turso database in AWS us-west-2, matching Render Oregon; without them the DB is wiped on every restart), optional `LIVE_MATCH_PROVIDER=cricapi` + `CRICAPI_KEY`. Optional tuning (defaults fit the free tier): `CRICAPI_DAILY_LIMIT`, `LIVE_ACTIVE_REFRESH_MIN`, `LIVE_IDLE_REFRESH_HOURS`, `TRUST_PROXY_HOPS`. `LIVE_CACHE_MS` is no longer used.
+- **Backend (Render):** root `backend`, build `npm install`, start `npm start`. Env: `JWT_SECRET`, `FRONTEND_URLS` (origins only, e.g. `https://abhilashstack-00.github.io`), `ADMIN_USERNAMES` (the owner's username; free tier has no shell for `setup.js`), `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` (the Turso backup, ideally in AWS us-west-2 next to Render Oregon; without them the DB is wiped on every restart), optional `LIVE_MATCH_PROVIDER=cricapi` + `CRICAPI_KEY`. Optional tuning (defaults fit the free tier): `CRICAPI_DAILY_LIMIT`, `LIVE_ACTIVE_REFRESH_MIN`, `LIVE_IDLE_REFRESH_HOURS`, `TRUST_PROXY_HOPS`. `LIVE_CACHE_MS` is no longer used.
 - **Frontend:** `frontend/.env.production` needs `VITE_API_URL` and `VITE_SOCKET_URL` set to the Render URL. GitHub Pages currently serves the **built** `index.html` + `assets/` from the repo root on `main`. After a frontend change, rebuild and replace the root `assets/` and `index.html`, or move to a GitHub Actions deploy.
 - Deploy backend and frontend together. The old frontend sends winners, which the new backend rejects.
 
@@ -87,7 +90,11 @@ Use a throwaway database: keep the Turso lines in `backend/.env` commented out, 
 - Build plan (agreed 29 Nov 2026, ordered for a resume-ready demo, then the 2027 season):
   1. **Quick fixes (done 29 Nov 2026):** login/register rate limits, live feed call budget, `npm audit fix` + express 4.22.3. Remaining advisories are moderate and unused at runtime: minimatch (nodemon, dev only) and uuid (the bug is in v3/v5/v6 with a buffer; we only call v4).
   2. **Play the computer + head-to-head fixes (done 29 Nov 2026; open bidding added 30 Nov 2026):** computer opponent (Easy/Normal/Hard), pass button, rounds end once both have decided, last-chance pass for unsold teams, per-game scores, leaving ends the game only for the leaver, the unreachable home-team bidding war removed. See "Auction rules".
-  3. **Turso (code done 30 Nov 2026):** libsql driver, local file by default, embedded replica when the Turso settings are set. Verified: 72/72 checks locally; 64/64 against a Turso test database (the 8 skipped need `setup.js` or 2 s rounds). Timing from India to a Mumbai Turso database: bid ~3.8 s, pass ~5.5 s, polls 15 ms (about 120 ms per remote statement, 30-45 statements per bid/pass). The live database must be in us-west-2 next to Render; check `[slow]` lines in Render logs after switching. If writes are still slow, reduce the statements inside the bid/pass transactions (do validation reads before `BEGIN`). The `season` column was deferred until the 2027 schedule is loaded.
+  3. **Turso (30 Nov 2026):** libsql driver, local file always, Turso as a background backup with a full copy back at startup (see `database.js` above).
+     - The first version (`2295c36`, embedded replica) froze the live site: from India, 120 ms per remote statement and 30-50 statements per bid, pass or `GET /matches`.
+     - The backup design: 72/72 checks locally; 68/68 with the Turso backup on (the 4 skipped need `setup.js`), with no request over 200 ms. A comparison afterwards found Turso identical to the server, row for row, apart from `*_at` timestamps.
+     - Turso's region now only affects how fast the backup catches up, not gameplay; us-west-2 next to Render is still best.
+     - The `season` column was deferred until the 2027 schedule is loaded.
   4. Season picks + global rank (4 teams, 60-credit budget, captain, opt-in display names), 5. reviewer polish (CI, README screenshots, demo account), 6. matchday predictions, 7. friend leagues, 8. player auction.
 - Also open: an accessibility pass with a screen reader (labels and focus are in place; not tested with real assistive tech).
 
