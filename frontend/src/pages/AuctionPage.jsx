@@ -24,15 +24,23 @@ export default function AuctionPage() {
     if (!session) navigate('/lobby')
   }, [session, navigate])
 
-  // Refresh the auction state every second; the server's roundEndsAt drives the timer.
+  // The countdown ticks locally every second. The auction state itself mostly arrives as live
+  // updates: every bid, pass and home-team pick triggers an "auction-update" that refetches it,
+  // and our own bids return the new state directly. So the page only checks in every 5 s as a
+  // backup (it used to ask every second, which was the main load on the free server).
   useEffect(() => {
     if (!session?.session?.id || session?.session?.status !== 'auction') return
-    const timerId = setInterval(async () => {
-      await fetchSession()
-      setNowTs(Math.floor(Date.now() / 1000))
-    }, 1000)
-    return () => clearInterval(timerId)
+    const tick = setInterval(() => setNowTs(Math.floor(Date.now() / 1000)), 1000)
+    const poll = setInterval(() => { fetchSession() }, 5000)
+    return () => { clearInterval(tick); clearInterval(poll) }
   }, [session?.session?.id, session?.session?.status, fetchSession])
+
+  // A round that runs out of time is settled by the server on the next request, so when the clock
+  // hits zero, ask straight away (once a second until the next team is up).
+  const runningEndsAt = session?.auction?.status === 'running' ? session.auction.roundEndsAt : null
+  useEffect(() => {
+    if (runningEndsAt && nowTs >= runningEndsAt) fetchSession()
+  }, [nowTs, runningEndsAt, fetchSession])
 
   // Announce round changes.
   useEffect(() => {

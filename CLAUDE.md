@@ -83,6 +83,7 @@ These were added after an audit. Several were exploitable before. Keep them true
 ## Testing
 `security-tests/attack.js` runs about 81 attack and functional checks against a local server. See `security-tests/README.md`. Run it after any backend change; every line should say `SECURE`. The rate-limit checks run last because they lock the test IP out of logins.
 Unit tests use Node's built-in `node:test` (no extra dependency): `cd backend && npm test` runs `backend/test/*.test.js`. They fake `fetch` and the clock, so they need no server or network.
+GitHub Actions (`.github/workflows/ci.yml`) runs on every push: the unit tests, a frontend build, and the harness against a fresh server (random `JWT_SECRET`, `TEST_ROUND_SECONDS=2`, `ADMIN_USERNAMES=Env_Admin1`, `SETUP_JS`). The harness exits 1 if any check is vulnerable, so a failure shows as a red cross.
 Use a throwaway database: keep the Turso lines in `backend/.env` commented out, `rm -rf backend/data` first, and start the server with `PORT=3101 ALLOW_TEST_HELPER=true TEST_ROUND_SECONDS=2`. Pass the same `ADMIN_USERNAMES` to the server and the harness to include the admin-bootstrap checks. `TEST_ROUND_SECONDS` (1-20) shortens auction rounds and is ignored unless `ALLOW_TEST_HELPER=true`.
 
 ## Auction rules (server-side, `routes/game.js`)
@@ -96,7 +97,7 @@ Use a throwaway database: keep the Turso lines in `backend/.env` commented out, 
 
 ## Deploy
 - **Backend (Render):** root `backend`, build `npm install`, start `npm start`. Env: `JWT_SECRET`, `FRONTEND_URLS` (origins only, e.g. `https://abhilashstack-00.github.io`), `ADMIN_USERNAMES` (the owner's username; free tier has no shell for `setup.js`), `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` (the Turso backup, ideally in AWS us-west-2 next to Render Oregon; without them the DB is wiped on every restart), optional `LIVE_MATCH_PROVIDER=cricapi` + `CRICAPI_KEY`. Optional tuning (defaults fit the free tier): `CRICAPI_DAILY_LIMIT`, `LIVE_ACTIVE_REFRESH_MIN`, `LIVE_IDLE_REFRESH_HOURS`, `TRUST_PROXY_HOPS`. `LIVE_CACHE_MS` is no longer used.
-- **Frontend:** `frontend/.env.production` needs `VITE_API_URL` and `VITE_SOCKET_URL` set to the Render URL. GitHub Pages currently serves the **built** `index.html` + `assets/` from the repo root on `main`. After a frontend change, rebuild and replace the root `assets/` and `index.html`, or move to a GitHub Actions deploy.
+- **Frontend:** GitHub Actions builds the site with `VITE_API_URL`/`VITE_SOCKET_URL` set to the Render URL (in the workflow) and deploys it to Pages after the tests pass, on pushes to `main`. This needs Settings → Pages → Source = "GitHub Actions" (owner switches it). Until the owner confirms that switch, the built root `index.html` + `assets/` are still committed as before (the local `frontend/.env.production` holds the same URLs); remove them once Actions deploys are confirmed live.
 - Deploy backend and frontend together. The old frontend sends winners, which the new backend rejects.
 
 ## Status (as of 30 Nov 2026)

@@ -1,0 +1,103 @@
+# Runs on every push and pull request:
+#   1. Tests: backend unit tests, a frontend build, and the security harness against a fresh
+#      local server (throwaway database, test-only settings that exist only inside this job).
+#   2. Deploy site: on pushes to main only, and only if the tests passed, builds the frontend for
+#      the Render backend and publishes it to GitHub Pages.
+#      Requires Settings > Pages > Source = "GitHub Actions".
+name: Tests and deploy
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+            security-tests/package-lock.json
+
+      - name: Install
+        run: |
+          npm ci --prefix backend
+          npm ci --prefix frontend
+          npm ci --prefix security-tests
+
+      - name: Unit tests
+        run: npm test --prefix backend
+
+      - name: Frontend builds
+        run: npm run build --prefix frontend
+
+      - name: Security checks
+        working-directory: backend
+        run: |
+          # A random secret that exists only for this run; nothing here touches the live site.
+          export JWT_SECRET="$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")"
+          rm -rf data
+          PORT=3101 ALLOW_TEST_HELPER=true TEST_ROUND_SECONDS=2 ADMIN_USERNAMES=Env_Admin1 \
+            node src/server.js > server.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://localhost:3101/api/health > /dev/null && break; sleep 1; done
+          cd ../security-tests
+          SETUP_JS=../setup.js ADMIN_USERNAMES=Env_Admin1 node attack.js
+
+      - name: Server log (when something failed)
+        if: failure()
+        run: cat backend/server.log || true
+
+  deploy:
+    name: Deploy site
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build the site for the live backend
+        run: |
+          npm ci --prefix frontend
+          npm run build --prefix frontend
+        env:
+          # The public Render address (not a secret): where the site sends its API and live requests.
+          VITE_API_URL: https://ipl-game-backend.onrender.com
+          VITE_SOCKET_URL: https://ipl-game-backend.onrender.com
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: frontend/dist
+
+      - id: deployment
+        uses: actions/deploy-pages@v4

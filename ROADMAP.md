@@ -68,11 +68,11 @@ Earlier documents and commit `5420032` use older numbers: "Phase 5" there means 
 - [x] Alternative kept on branch `glass-classic-nav` (`9aee039`): the same glass look with the earlier top-header navigation
 
 **Polish for reviewers**
-- [ ] GitHub Actions: unit tests and the security harness on every push (green tick on the repo)
-- [ ] GitHub Actions deploy of the site to Pages (retire committing `index.html` + `assets/` by hand)
+- [x] GitHub Actions: unit tests, frontend build and the security harness on every push (`.github/workflows/ci.yml`)
+- [~] GitHub Actions deploy of the site to Pages, after the tests pass (workflow ready; owner switches Pages source to "GitHub Actions", then remove the committed root `index.html` + `assets/`)
 - [ ] README: screenshots of both themes, a short architecture diagram, "how security works"
 - [ ] Demo account for reviewers: published password, can't change it, data reset nightly
-- [ ] Auction screen uses the live updates and checks in less often than every second (about 3–5x more players in auctions on the free server)
+- [x] Auction screen relies on live updates and checks in every 5 s instead of every second (4x fewer requests; a bid reached the other player in 26 ms, the next team appears within 1 s of the clock running out)
 
 ## Phase 5: Season picks and the global rank  `[ ]`
 - [ ] Pick 4 teams within 60 credits (base prices); weekly captain scores double

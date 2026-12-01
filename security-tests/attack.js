@@ -518,5 +518,5 @@ async function register(name) {
   sa.close(); sb.close(); scRes.socket.close();
   const bad = results.filter((x) => !x.secure).length;
   console.log(`\n${results.length - bad}/${results.length} secure, ${bad} vulnerable`);
-  process.exit(0);
+  process.exit(bad ? 1 : 0); // non-zero tells GitHub Actions that a check failed
 })().catch((e) => { console.error('HARNESS ERROR', e); process.exit(2); });

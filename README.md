@@ -125,16 +125,11 @@ The backend runs on Render and the site on GitHub Pages. Always deploy both toge
 
 ### Site (GitHub Pages)
 
-GitHub Pages serves the built `index.html` and `assets/` from the root of `main`. After changing the frontend:
+The site is built and published by GitHub Actions (`.github/workflows/ci.yml`). Every push to `main` runs the tests first, and only if they pass builds the frontend for the Render backend and publishes it to Pages. This needs **Settings → Pages → Source: "GitHub Actions"** in the repository.
 
-1. Make sure `frontend/.env.production` has `VITE_API_URL` and `VITE_SOCKET_URL` set to the Render URL (copy `frontend/.env.production.example`).
-2. Build and copy the output to the repo root:
+The workflow also runs the unit tests, a frontend build and the security harness on every push to any branch, so each commit on GitHub shows a tick or a cross.
 
-```bash
-npm run build
-```
-
-Then replace the root `index.html` and `assets/` with `frontend/dist/index.html` and `frontend/dist/assets/`, commit, and push.
+The older manual way (Pages serving the built `index.html` and `assets/` committed at the root of `main`) still works while the Pages source is "Deploy from a branch". To build by hand, set `VITE_API_URL` and `VITE_SOCKET_URL` in `frontend/.env.production` (copy `frontend/.env.production.example`) and run `npm run build`.
 
 ### Free-tier notes
 
