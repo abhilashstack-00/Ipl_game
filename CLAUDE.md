@@ -54,7 +54,7 @@ Vite proxies `/api` and `/socket.io` to `localhost:3002`.
 - `backend/src/server.js` also logs `[slow] METHOD /path status ms (db: calls, ms, writes waiting for Turso)` for requests over `SLOW_REQUEST_MS` (500), with ids stripped.
 - `backend/src/db/iplData.js`: teams and the static IPL 2026 schedule
 - `frontend/src/context/GameContext.jsx`: API calls and socket listeners (incl. `chooseSide` for matches where one player owns both teams)
-- `frontend/src/index.css` + `tailwind.config.js`: the two themes and the glass look (Phase 5).
+- `frontend/src/index.css` + `tailwind.config.js`: the two themes and the glass look (Phase 4).
   - Light = "scorebook": cream, deep red `138 44 31`, serif headings. Dark = "floodlight": near-black, yellow `242 179 61` with a gold shine (`--primary-sheen`, `.shine-text`), condensed headings.
   - Colours are CSS variables (`--c-*`) exposed as Tailwind colours (`bg-surface`, `text-ink`, `text-muted`, `bg-primary`, `text-accent`, `text-win/loss/draw`). Fonts via the `display`/`score` classes.
   - Glass variables: `--glass`, `--glass-strong`, `--glass-solid`, `--glass-edge`, `--glass-hi`, `--glass-shadow`, `--field`. The page's faint ambient light is `--ambient`.
@@ -104,7 +104,7 @@ Use a throwaway database: keep the Turso lines in `backend/.env` commented out, 
 - The admin page (`#/admin`) was added afterwards. Until Render has the Turso settings, the owner registers their admin account after every Render restart (the DB is wiped).
 - Redesign (21 Nov 2026): light and dark themes, new layout for every page, "pick your side" UI, server wake-up screen. Removed: the global leaderboard page and `GET /api/game/leaderboard` (it listed every account), the old Squads page (merged into Head-to-head), admin buttons and "Apply result" on the fixtures page.
 - The static schedule in `iplData.js` only covers 30 matches up to 20 Apr 2026; later fixtures come only from the live feed.
-- Build plan (agreed 29 Nov 2026, ordered for a resume-ready demo, then the 2027 season):
+- Build plan: **`ROADMAP.md` is the source of truth.** Phases are numbered in build order (renumbered 1 Dec 2026): 1 quick fixes, 2 play the computer, 3 Turso, **4 glass redesign + polish for reviewers (now)**, 5 season picks + global rank, 6 2027 season prep, 7 matchday predictions, 8 friend leagues, 9 player auction. Commit `5420032` calls Phase 4 "Phase 5" (old numbering). Notes on the finished phases:
   1. **Quick fixes (done 29 Nov 2026):** login/register rate limits, live feed call budget, `npm audit fix` + express 4.22.3. Remaining advisories are moderate and unused at runtime: minimatch (nodemon, dev only) and uuid (the bug is in v3/v5/v6 with a buffer; we only call v4).
   2. **Play the computer + head-to-head fixes (done 29 Nov 2026; open bidding added 30 Nov 2026):** computer opponent (Easy/Normal/Hard), pass button, rounds end once both have decided, last-chance pass for unsold teams, per-game scores, leaving ends the game only for the leaver, the unreachable home-team bidding war removed. See "Auction rules".
   3. **Turso (30 Nov 2026):** libsql driver, local file always, Turso as a background backup with a full copy back at startup (see `database.js` above).
@@ -112,7 +112,7 @@ Use a throwaway database: keep the Turso lines in `backend/.env` commented out, 
      - The backup design: 72/72 checks locally; 68/68 with the Turso backup on (the 4 skipped need `setup.js`), with no request over 200 ms. A comparison afterwards found Turso identical to the server, row for row, apart from `*_at` timestamps.
      - Turso's region now only affects how fast the backup catches up, not gameplay; us-west-2 next to Render is still best.
      - The `season` column was deferred until the 2027 schedule is loaded.
-  4. Season picks + global rank (4 teams, 60-credit budget, captain, opt-in display names), 5. reviewer polish (CI, README screenshots, demo account), 6. matchday predictions, 7. friend leagues, 8. player auction.
+  4. **Glass redesign + polish (in progress):** glass look and sidebar/tab-bar navigation live as `5420032`; the same look with the earlier top-header navigation is kept on branch `glass-classic-nav`. Still to do: GitHub Actions tests and Pages deploy, README screenshots, demo account, slower auction polling (see `ROADMAP.md`).
 - Also open: an accessibility pass with a screen reader (labels and focus are in place; not tested with real assistive tech).
 
 ## Conventions

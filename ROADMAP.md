@@ -1,9 +1,23 @@
 # Roadmap
 
-The plan for Strategy Arena, phase by phase. Tick items off as they land, and note the commit.
-Agreed with the owner on 1 Dec 2026, building on the 8-phase plan of 29 Nov 2026 (reordered for a resume-ready demo first, then the 2027 IPL season, expected around late March 2027).
+The plan for Strategy Arena. **Phases are numbered in the order they are built**: finish one, start the next. Tick items off as they land, and note the commit.
+Agreed with the owner on 1 Dec 2026 (renumbered the same day so the numbers follow the build order). The goal: a resume-ready demo first, then the 2027 IPL season, expected around late March 2027.
 
 Legend: `[x]` done · `[ ]` to do · `[~]` in progress
+
+| Phase | What | Status |
+|---|---|---|
+| 1 | Quick fixes | Done |
+| 2 | Play the computer + head-to-head fixes | Done |
+| 3 | Permanent database (Turso) | Done |
+| 4 | Glass redesign and polish for reviewers | **Now** |
+| 5 | Season picks and the global rank | Next |
+| 6 | 2027 season prep | February |
+| 7 | Matchday predictions | |
+| 8 | Friend leagues and share cards | |
+| 9 | Player auction | After launch |
+
+Earlier documents and commit `5420032` use older numbers: "Phase 5" there means Phase 4 here, and the old "Phase 4" (season picks) is now Phase 5.
 
 ---
 
@@ -28,7 +42,7 @@ Legend: `[x]` done · `[ ]` to do · `[~]` in progress
 - [x] libsql driver; local file for development and tests
 - [x] Turso backup in the background, full restore on startup (`cafb982`)
 - [x] Lesson: the first design (`2295c36`, reading and writing through Turso) froze the live site; never go back to it
-- [ ] `season` column, moved to "2027 season prep" below
+- [ ] `season` column, moved to Phase 6
 
 ### Extra: Find an opponent (`f7917fd`, 30 Nov 2026)
 - [x] In-memory waiting list, 2 s check-ins, instant "match found" on a private socket room
@@ -36,9 +50,9 @@ Legend: `[x]` done · `[ ]` to do · `[~]` in progress
 
 ---
 
-## Phase 5: Glass redesign and polish for reviewers  `[~]` (now)
+## Phase 4: Glass redesign and polish for reviewers  `[~]` (now)
 
-**Look** (done, not yet pushed; approved mockup v5, `C:\IPL_Game_Project\glass-mockup-v5.png`)
+**Look** (done, live as `5420032`; approved mockup v5, `C:\IPL_Game_Project\glass-mockup-v5.png`)
 - [x] Softer corners, not fully round: cards 18 px, header 16 px, buttons and inputs 12 px, chips 8–10 px
 - [x] Frosted glass surfaces: translucent, blurred backdrop, light top edge, soft shadow
 - [x] Faint ambient colour behind the glass: dark about 5–6% amber and blue, light about 16% peach and sky
@@ -47,44 +61,46 @@ Legend: `[x]` done · `[ ]` to do · `[~]` in progress
 - [x] Fallbacks: solid surfaces when the browser can't blur or the device asks for reduced transparency
 - [x] Contrast checked on every surface; blur only on larger surfaces (phone performance)
 
-**Navigation shell** (first step towards the dashboard layout)
-- [x] Desktop: icon sidebar (Lobby or Your game, Fixtures, Head-to-head, Admin; Season, Predictions and Leagues join later)
+**Navigation shell** (done, live as `5420032`; first step towards the dashboard layout)
+- [x] Desktop: icon sidebar (Play or Auction or Dashboard / Fixtures / Head-to-head, plus Admin; Season, Predictions and Leagues join in later phases)
 - [x] Phone: bottom tab bar with the same items
-- [x] "Your game" hero card: score and next contest, or "Find an opponent" when not in a game
+- [x] "Your game" hero card on the dashboard
+- [x] Alternative kept on branch `glass-classic-nav` (`9aee039`): the same glass look with the earlier top-header navigation
 
 **Polish for reviewers**
 - [ ] GitHub Actions: unit tests and the security harness on every push (green tick on the repo)
 - [ ] GitHub Actions deploy of the site to Pages (retire committing `index.html` + `assets/` by hand)
 - [ ] README: screenshots of both themes, a short architecture diagram, "how security works"
 - [ ] Demo account for reviewers: published password, can't change it, data reset nightly
+- [ ] Auction screen uses the live updates and checks in less often than every second (about 3–5x more players in auctions on the free server)
 
-## Phase 4: Season picks and the global rank  `[ ]`
+## Phase 5: Season picks and the global rank  `[ ]`
 - [ ] Pick 4 teams within 60 credits (base prices); weekly captain scores double
 - [ ] Underdog bonus (+1 for a win by a team owned by under 20% of players, ownership frozen at lock)
 - [ ] One transfer a week; changes lock at 00:00 UTC on match day
 - [ ] Scoring on the server from trusted results only, applied lazily, never twice (unique per entry and match)
 - [ ] Global leaderboard: opt-in display names, never login names; admins and bots excluded; top 100 plus your own position
-- [ ] Season page in the full dashboard layout (leaderboard in the right panel)
+- [ ] Season page in the full dashboard layout (leaderboard in the right panel); "Season" added to the sidebar and tab bar
 - [ ] Lesson from Phase 3: leaderboard computed locally, updated only when a result arrives; no heavy work on page load
 - [ ] Harness checks: over budget, fifth team, changes after the lock, leaderboard shows no login names
 
-## 2027 season prep  `[ ]` (when the BCCI publishes fixtures, usually February)
+## Phase 6: 2027 season prep  `[ ]` (when the BCCI publishes fixtures, usually February)
 - [ ] Load the 2027 schedule into `iplData.js`
 - [ ] Add a `season` column to games, results and new tables
 - [ ] Check which CricAPI plan the live key is on, and the free quota against the expected traffic
 
-## Phase 6: Matchday predictions  `[ ]`
+## Phase 7: Matchday predictions  `[ ]`
 - [ ] Predict the winner of each match before 00:00 UTC on match day; +1 correct, +2 for every 5 in a row
 - [ ] Points feed the same leaderboard (shown separately and combined)
 - [ ] Featured "today's match" card in the right panel (live status or "pick a winner")
 
-## Phase 7: Friend leagues and share cards  `[ ]`
+## Phase 8: Friend leagues and share cards  `[ ]`
 - [ ] Create a league, join with a 6-character code; league table = global ranking filtered to members
 - [ ] Limits: 50 members per league, 10 leagues per player; membership checked on every league route
 - [ ] Share card image drawn in the browser (canvas), shared through the phone's share sheet
 - [ ] Leagues list in the dashboard; rivals or friends strip
 
-## Phase 8: Player auction  `[ ]` (after launch unless moved earlier)
+## Phase 9: Player auction  `[ ]` (after launch unless moved earlier)
 - [ ] Rooms of 2–6 managers, 11-player squads with role limits, managers taking turns to nominate players, open bidding
 - [ ] Player stats from scorecards (one API call per finished match; check whether the plan allows it)
 - [ ] Scoring rules for runs, wickets, catches and so on; the computer learns to bid on players
@@ -101,7 +117,7 @@ Legend: `[x]` done · `[ ]` to do · `[~]` in progress
 - [ ] Rotate or delete the Mumbai Turso test database token (owner)
 
 ## Design rules for everything above
-- Glass look from Phase 5 onwards. Ambient colour only as faint background light behind glass, never on text.
+- Glass look from Phase 4 onwards. Ambient colour only as faint background light behind glass, never on text.
 - No betting language or visuals ("place a bet", odds, money balances); virtual credits only.
 - No IPL, team or player logos and photos; coloured team chips instead.
 - Dashboard layout grows with real content; no empty or placeholder panels.
