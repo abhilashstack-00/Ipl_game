@@ -1,34 +1,16 @@
 import React from 'react'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
-import { CalendarDays, DoorOpen, Gavel, LayoutDashboard, LogOut, Moon, Play, Shield, Sun, Swords } from 'lucide-react'
+import { CalendarDays, DoorOpen, LayoutDashboard, LogOut, Moon, Shield, Sun, Swords } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useGame } from '../context/GameContext'
 import { useTheme } from '../context/ThemeContext'
 import { sessionScore } from '../utils/matches'
 
-// The app shell (Phase 5): a glass top bar, an icon sidebar on wider screens and a bottom tab bar
-// on phones. All three read the same list of destinations, which follows what you're doing.
-// Later phases add Season, Predictions and Leagues to this list.
-
-export function useNavItems() {
-  const { user } = useAuth()
-  const { session } = useGame()
-  const status = session?.session?.status
-  const items = []
-  if (status === 'active') {
-    items.push(
-      { to: '/game/dashboard', label: 'Dashboard', short: 'Home', icon: LayoutDashboard },
-      { to: '/game/matches', label: 'Fixtures', short: 'Fixtures', icon: CalendarDays },
-      { to: '/game/h2h', label: 'Head-to-head', short: 'Rival', icon: Swords },
-    )
-  } else if (status === 'auction') {
-    items.push({ to: '/auction', label: 'Auction', short: 'Auction', icon: Gavel })
-  } else {
-    items.push({ to: '/lobby', label: 'Play', short: 'Play', icon: Play })
-  }
-  if (user?.role === 'admin') items.push({ to: '/admin', label: 'Admin', short: 'Admin', icon: Shield })
-  return items
-}
+const GAME_LINKS = [
+  { to: '/game/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { to: '/game/matches', label: 'Fixtures', icon: CalendarDays },
+  { to: '/game/h2h', label: 'Head-to-head', icon: Swords },
+]
 
 export function Wordmark({ className = '' }) {
   return (
@@ -48,63 +30,6 @@ export function ThemeToggle() {
   )
 }
 
-// Icon sidebar, md screens and up.
-export function SideRail() {
-  const items = useNavItems()
-  return (
-    <nav aria-label="Main" className="glass hidden md:flex fixed left-3 top-3 bottom-3 z-40 w-[76px] rounded-card flex-col items-center gap-1.5 py-3">
-      <Link to="/lobby" aria-label="Strategy Arena home" className="glass display text-xl mb-3 mt-1 w-11 h-11 rounded-[12px] flex items-center justify-center">
-        <span>S<span className="text-accent shine-text">A</span></span>
-      </Link>
-      {items.map(({ to, label, icon: Icon }) => (
-        <NavLink
-          key={to}
-          to={to}
-          title={label}
-          className={({ isActive }) => `w-[60px] flex flex-col items-center gap-1 py-2 rounded-[12px] text-[11px] leading-tight text-center transition-colors ${
-            isActive ? 'btn-secondary p-0 py-2 text-ink font-medium' : 'text-muted hover:text-ink'
-          }`}
-        >
-          {({ isActive }) => (
-            <>
-              <Icon size={20} className={isActive ? 'text-accent' : ''} aria-hidden="true" />
-              <span>{label}</span>
-            </>
-          )}
-        </NavLink>
-      ))}
-    </nav>
-  )
-}
-
-// Bottom tab bar, phones. Hidden when there is only one place to go.
-export function TabBar() {
-  const items = useNavItems()
-  if (items.length < 2) return null
-  return (
-    <nav aria-label="Main" className="glass md:hidden fixed bottom-3 inset-x-3 z-40 rounded-card flex justify-around px-1.5 py-1.5">
-      {items.map(({ to, label, short, icon: Icon }) => (
-        <NavLink
-          key={to}
-          to={to}
-          aria-label={label}
-          className={({ isActive }) => `flex-1 flex flex-col items-center gap-0.5 py-1.5 rounded-[12px] text-[11px] transition-colors ${
-            isActive ? 'text-ink font-medium bg-[var(--glass-strong)]' : 'text-muted'
-          }`}
-        >
-          {({ isActive }) => (
-            <>
-              <Icon size={20} className={isActive ? 'text-accent' : ''} aria-hidden="true" />
-              <span>{short}</span>
-            </>
-          )}
-        </NavLink>
-      ))}
-    </nav>
-  )
-}
-
-// Glass top bar: logo, score during a season, theme, your name, leave and log out.
 export default function Header() {
   const { user, logout } = useAuth()
   const { session, matches, leaveSession } = useGame()
@@ -135,27 +60,29 @@ export default function Header() {
   }
 
   return (
-    <header className="glass sticky top-3 z-30 mx-3 md:ml-[100px] md:mr-3 mt-3 rounded-[16px]">
-      <div className="px-3 sm:px-4 h-14 flex items-center justify-between gap-3">
+    <header className="glass sticky top-0 z-40 rounded-none border-x-0 border-t-0">
+      <div className="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
         <Link to={user ? '/lobby' : '/login'} aria-label="Strategy Arena home" className="min-w-0">
           <Wordmark />
         </Link>
 
         <div className="flex items-center gap-1">
-          {inGame && (
-            <div className="hidden sm:flex items-center gap-2 text-sm mr-2" aria-label={`Score: you ${score.me}, ${opponent?.username || 'opponent'} ${score.them}`}>
-              <span className="text-muted">You</span>
-              <span className="score text-xl">{score.me}<span className="text-muted mx-1">–</span>{score.them}</span>
-              <span className="text-muted truncate max-w-[8rem]">{opponent?.username}</span>
-            </div>
+          {user?.role === 'admin' && (
+            <NavLink
+              to="/admin"
+              className={({ isActive }) => `btn-ghost p-2 sm:px-3 ${isActive ? 'bg-inset text-ink' : ''}`}
+              aria-label="Admin"
+            >
+              <Shield size={18} aria-hidden="true" /><span className="hidden sm:inline">Admin</span>
+            </NavLink>
           )}
           <ThemeToggle />
           {user && (
             <>
-              <span className="hidden lg:inline text-sm text-ink-2 px-2 max-w-[10rem] truncate">{user.username}</span>
+              <span className="hidden md:inline text-sm text-ink-2 px-2 max-w-[10rem] truncate">{user.username}</span>
               {canLeave && (
                 <button onClick={handleLeave} className="btn-ghost p-2 sm:px-3" aria-label="Leave game">
-                  <DoorOpen size={18} aria-hidden="true" /><span className="hidden sm:inline">Leave</span>
+                  <DoorOpen size={18} aria-hidden="true" /><span className="hidden sm:inline">Leave game</span>
                 </button>
               )}
               <button onClick={handleLogout} className="btn-ghost p-2 sm:px-3" aria-label="Log out">
@@ -165,6 +92,29 @@ export default function Header() {
           )}
         </div>
       </div>
+
+      {inGame && (
+        <div className="max-w-6xl mx-auto px-4 flex items-center justify-between gap-3 border-t border-line sm:border-t-0">
+          <nav aria-label="Game" className="flex -mb-px overflow-x-auto">
+            {GAME_LINKS.map(({ to, label, icon: Icon }) => (
+              <NavLink
+                key={to}
+                to={to}
+                className={({ isActive }) => `flex items-center gap-1.5 px-3 py-2.5 text-sm whitespace-nowrap border-b-2 transition-colors ${
+                  isActive ? 'border-accent text-ink font-medium' : 'border-transparent text-muted hover:text-ink'
+                }`}
+              >
+                <Icon size={16} aria-hidden="true" />{label}
+              </NavLink>
+            ))}
+          </nav>
+          <div className="hidden sm:flex items-center gap-2 text-sm" aria-label={`Score: you ${score.me}, ${opponent?.username || 'opponent'} ${score.them}`}>
+            <span className="text-muted">You</span>
+            <span className="score text-xl">{score.me}<span className="text-muted mx-1">–</span>{score.them}</span>
+            <span className="text-muted truncate max-w-[8rem]">{opponent?.username}</span>
+          </div>
+        </div>
+      )}
     </header>
   )
 }

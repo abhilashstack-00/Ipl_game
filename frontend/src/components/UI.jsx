@@ -42,40 +42,27 @@ export function Avatar({ name, highlight = false, size = 'md' }) {
   )
 }
 
-// The "Your game" hero card: you on the left, your opponent on the right, the score between.
-export function ScoreStrip({ me, opponent, mine = 0, theirs = 0, className = '', label = 'Your game' }) {
-  const leading = mine > theirs ? 'You lead' : theirs > mine ? `${opponent?.username || 'Opponent'} leads` : 'All square'
+// Broadcast-style score strip: you on the left, opponent on the right (glass panel).
+export function ScoreStrip({ me, opponent, mine = 0, theirs = 0, className = '' }) {
   return (
-    <section
-      className={`card px-5 py-4 sm:px-6 sm:py-5 ${className}`}
-      aria-label={`${label}. Score: you ${mine}, ${opponent?.username || 'opponent'} ${theirs}`}
+    <div
+      className={`card grid grid-cols-[1fr_auto_1fr] items-stretch overflow-hidden ${className}`}
+      aria-label={`Score: you ${mine}, ${opponent?.username || 'opponent'} ${theirs}`}
     >
-      <div className="flex items-center justify-between gap-3 mb-3">
-        <span className="eyebrow">{label}</span>
-        <span className="eyebrow">{leading}</span>
+      <div className="px-3 py-2 min-w-0">
+        <div className="eyebrow">You</div>
+        <div className="text-sm font-medium truncate">{me?.username || '—'}</div>
       </div>
-      <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 sm:gap-6">
-        <div className="flex items-center gap-3 min-w-0">
-          <span className="hidden sm:inline-flex"><Avatar name={me?.username} highlight /></span>
-          <div className="min-w-0">
-            <div className="display text-lg sm:text-2xl truncate">{me?.username || '—'}</div>
-            <div className="eyebrow">You</div>
-          </div>
-        </div>
-        <div className="score flex items-center gap-2 sm:gap-3 text-4xl sm:text-5xl" aria-hidden="true">
-          <span className={mine >= theirs ? 'text-ink' : 'text-ink-2'}>{mine}</span>
-          <span className="text-muted text-2xl">–</span>
-          <span className={theirs > mine ? 'text-ink' : 'text-ink-2'}>{theirs}</span>
-        </div>
-        <div className="flex items-center justify-end gap-3 min-w-0 text-right">
-          <div className="min-w-0">
-            <div className="display text-lg sm:text-2xl truncate">{opponent?.username || 'Waiting…'}</div>
-            <div className="eyebrow">{opponent?.left ? 'Left the game' : 'Opponent'}</div>
-          </div>
-          <span className="hidden sm:inline-flex"><Avatar name={opponent?.username} /></span>
-        </div>
+      <div className="score flex items-center gap-2 px-4 bg-[var(--glass-strong)] text-3xl" aria-hidden="true">
+        <span className={mine >= theirs ? 'text-ink' : 'text-ink-2'}>{mine}</span>
+        <span className="text-muted text-xl">–</span>
+        <span className={theirs > mine ? 'text-ink' : 'text-ink-2'}>{theirs}</span>
       </div>
-    </section>
+      <div className="px-3 py-2 min-w-0 text-right">
+        <div className="eyebrow">{opponent?.left ? 'Left the game' : 'Opponent'}</div>
+        <div className="text-sm font-medium truncate">{opponent?.username || 'Waiting…'}</div>
+      </div>
+    </div>
   )
 }
 
@@ -201,7 +188,7 @@ const TOAST_COLORS = { success: 'text-win', danger: 'text-loss', warning: 'text-
 
 export function ToastContainer({ notifications }) {
   return (
-    <div className="fixed z-50 bottom-24 md:bottom-4 inset-x-4 sm:inset-x-auto sm:right-4 sm:w-80 flex flex-col gap-2" aria-live="polite">
+    <div className="fixed z-50 bottom-4 inset-x-4 sm:inset-x-auto sm:right-4 sm:w-80 flex flex-col gap-2" aria-live="polite">
       {notifications.map(n => {
         const Icon = TOAST_ICONS[n.type] || Info
         return (
