@@ -213,11 +213,14 @@ const TOAST_COLORS = { success: 'text-win', danger: 'text-loss', warning: 'text-
 
 export function ToastContainer({ notifications }) {
   return (
-    <div className="fixed z-50 bottom-24 md:bottom-4 inset-x-4 sm:inset-x-auto sm:right-4 sm:w-80 flex flex-col gap-2" aria-live="polite">
-      {notifications.map(n => {
+    // Phones: only the newest notification, at the top under the header, so it never sits on the
+    // auction's bid buttons. Taps pass through (pointer-events-none); notifications have no buttons.
+    <div className="fixed z-50 top-[76px] md:top-auto md:bottom-4 inset-x-4 sm:inset-x-auto sm:right-4 sm:w-80 flex flex-col gap-2 pointer-events-none" aria-live="polite">
+      {notifications.map((n, i) => {
         const Icon = TOAST_ICONS[n.type] || Info
+        const olderOnPhone = i < notifications.length - 1 ? 'hidden md:flex' : 'flex'
         return (
-          <div key={n.id} className="card card-solid flex gap-2.5 px-3.5 py-3 text-sm fade-in">
+          <div key={n.id} className={`card card-solid ${olderOnPhone} gap-2.5 px-3.5 py-3 text-sm fade-in`}>
             <Icon size={18} className={`flex-shrink-0 mt-px ${TOAST_COLORS[n.type] || TOAST_COLORS.info}`} aria-hidden="true" />
             <span>{n.msg}</span>
           </div>

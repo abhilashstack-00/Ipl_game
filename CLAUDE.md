@@ -98,7 +98,7 @@ Use a throwaway database: keep the Turso lines in `backend/.env` commented out, 
 
 ## Deploy
 - **Backend (Render):** root `backend`, build `npm install`, start `npm start`. Env: `JWT_SECRET`, `FRONTEND_URLS` (origins only, e.g. `https://abhilashstack-00.github.io`), `ADMIN_USERNAMES` (the owner's username; free tier has no shell for `setup.js`), `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` (the Turso backup, ideally in AWS us-west-2 next to Render Oregon; without them the DB is wiped on every restart), optional `LIVE_MATCH_PROVIDER=cricapi` + `CRICAPI_KEY`. Optional tuning (defaults fit the free tier): `CRICAPI_DAILY_LIMIT`, `LIVE_ACTIVE_REFRESH_MIN`, `LIVE_IDLE_REFRESH_HOURS`, `TRUST_PROXY_HOPS`. `LIVE_CACHE_MS` is no longer used.
-- **Frontend:** GitHub Actions builds the site with `VITE_API_URL`/`VITE_SOCKET_URL` set to the Render URL (in the workflow) and deploys it to Pages after the tests pass, on pushes to `main`. This needs Settings → Pages → Source = "GitHub Actions" (owner switches it). Until the owner confirms that switch, the built root `index.html` + `assets/` are still committed as before (the local `frontend/.env.production` holds the same URLs); remove them once Actions deploys are confirmed live.
+- **Frontend:** GitHub Actions builds the site with `VITE_API_URL`/`VITE_SOCKET_URL` set to the Render URL (in the workflow) and deploys it to Pages after the tests pass, on pushes to `main`. Settings → Pages → Source is "GitHub Actions". Nothing built is committed (the old root `index.html` + `assets/` were removed).
 - Deploy backend and frontend together. The old frontend sends winners, which the new backend rejects.
 
 ## Status (as of 30 Nov 2026)
@@ -114,7 +114,7 @@ Use a throwaway database: keep the Turso lines in `backend/.env` commented out, 
      - The backup design: 72/72 checks locally; 68/68 with the Turso backup on (the 4 skipped need `setup.js`), with no request over 200 ms. A comparison afterwards found Turso identical to the server, row for row, apart from `*_at` timestamps.
      - Turso's region now only affects how fast the backup catches up, not gameplay; us-west-2 next to Render is still best.
      - The `season` column was deferred until the 2027 schedule is loaded.
-  4. **Glass redesign + polish (in progress):** glass look and sidebar/tab-bar navigation live as `5420032`; the same look with the earlier top-header navigation is kept on branch `glass-classic-nav`. Done since: GitHub Actions tests and Pages deploy, slower auction polling, "Try as guest" instead of a shared demo account. Still to do: README screenshots, removing the committed root `index.html` + `assets/` (see `ROADMAP.md`).
+  4. **Glass redesign + polish (in progress):** glass look and sidebar/tab-bar navigation live as `5420032`; the same look with the earlier top-header navigation is kept on branch `glass-classic-nav`. Done since: GitHub Actions tests and Pages deploy, slower auction polling, "Try as guest" instead of a shared demo account. Removed the committed root build files; README has screenshots (`docs/screenshots/`), an architecture diagram and "How security works". Phase 4 is complete; next is Phase 5 (see `ROADMAP.md`).
 - Also open: an accessibility pass with a screen reader (labels and focus are in place; not tested with real assistive tech).
 
 ## Conventions

@@ -10,8 +10,8 @@ Legend: `[x]` done · `[ ]` to do · `[~]` in progress
 | 1 | Quick fixes | Done |
 | 2 | Play the computer + head-to-head fixes | Done |
 | 3 | Permanent database (Turso) | Done |
-| 4 | Glass redesign and polish for reviewers | **Now** |
-| 5 | Season picks and the global rank | Next |
+| 4 | Glass redesign and polish for reviewers | Done |
+| 5 | Season picks and the global rank | **Next** |
 | 6 | 2027 season prep | February |
 | 7 | Matchday predictions | |
 | 8 | Friend leagues and share cards | |
@@ -50,7 +50,7 @@ Earlier documents and commit `5420032` use older numbers: "Phase 5" there means 
 
 ---
 
-## Phase 4: Glass redesign and polish for reviewers  `[~]` (now)
+## Phase 4: Glass redesign and polish for reviewers  `[x]` (done 1 Dec 2026)
 
 **Look** (done, live as `5420032`; approved mockup v5, `C:\IPL_Game_Project\glass-mockup-v5.png`)
 - [x] Softer corners, not fully round: cards 18 px, header 16 px, buttons and inputs 12 px, chips 8–10 px
@@ -70,8 +70,9 @@ Earlier documents and commit `5420032` use older numbers: "Phase 5" there means 
 **Polish for reviewers**
 - [x] GitHub Actions: unit tests, frontend build and the security harness on every push (`.github/workflows/ci.yml`)
 - [x] GitHub Actions deploy of the site to Pages, after the tests pass (live since `5830a24`; Pages source is "GitHub Actions")
-- [ ] Remove the committed root `index.html` + `assets/` (no longer served)
-- [ ] README: screenshots of both themes, a short architecture diagram, "how security works"
+- [x] Removed the committed root `index.html` + `assets/` (no longer served)
+- [x] README: screenshots of both themes and a phone, an architecture diagram (Mermaid), "How security works"
+- [x] Extra: short pages no longer show a differently coloured strip below the content; on phones, notifications sit at the top (newest only) instead of over the bid buttons
 - [x] "Try as guest" instead of a shared demo account: each reviewer gets their own temporary account (random name, no password, 24 hours, 10 per hour per IP); expired guests leave their games the same way "Leave game" works. Guests are left out of the Phase 5 leaderboard
 - [x] Auction screen relies on live updates and checks in every 5 s instead of every second (4x fewer requests; a bid reached the other player in 26 ms, the next team appears within 1 s of the clock running out)
 

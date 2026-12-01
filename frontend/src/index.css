@@ -103,6 +103,10 @@
     background-color: rgb(var(--c-bg));
     background-image: var(--ambient);
     background-attachment: fixed;
+    /* Fill the window on short pages, so the area below the content isn't a different colour.
+       flow-root keeps the header's top margin inside the body (no 12 px of extra scroll). */
+    min-height: 100vh;
+    display: flow-root;
     font-size: 15px;
     line-height: 1.55;
   }

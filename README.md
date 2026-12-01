@@ -4,7 +4,19 @@ A two-player IPL strategy game. Two managers (you and another player found onlin
 
 Play it at **https://abhilashstack-00.github.io/Ipl_game/**
 
-The site has a light theme ("scorebook") and a dark theme ("floodlight"); switch with the sun/moon button in the header.
+The site has a light theme ("scorebook") and a dark theme ("floodlight"); switch with the sun/moon button in the header. No sign-up needed to look around: **Try as guest** on the login page gives you a temporary account for 24 hours.
+
+### Screenshots
+
+Taken from a local demo game (the 2026 season, results from the built-in schedule).
+
+| Live auction against the computer (dark) | Lobby (light) |
+|---|---|
+| ![Auction screen: a team on the block, the highest bid, quick-bid buttons, both squads](docs/screenshots/auction-dark.webp) | ![Lobby: find an opponent, play the computer, play a friend, join a game](docs/screenshots/lobby-light.webp) |
+| **Dashboard (dark)** | **Head-to-head (light)** |
+| ![Dashboard: the score, next contest, record and squad](docs/screenshots/dashboard-dark.webp) | ![Head-to-head: points, wins and both squads side by side](docs/screenshots/h2h-light.webp) |
+| **Log in, or try as guest** | **On a phone** |
+| ![Login page with the Try as guest button](docs/screenshots/login-dark.webp) | <img src="docs/screenshots/phone-auction-dark.webp" alt="Auction on a phone" width="48%"> <img src="docs/screenshots/phone-dashboard-light.webp" alt="Dashboard on a phone" width="48%"> |
 
 ---
 
@@ -130,7 +142,7 @@ The site is built and published by GitHub Actions (`.github/workflows/ci.yml`). 
 
 The workflow also runs the unit tests, a frontend build and the security harness on every push to any branch, so each commit on GitHub shows a tick or a cross.
 
-The older manual way (Pages serving the built `index.html` and `assets/` committed at the root of `main`) still works while the Pages source is "Deploy from a branch". To build by hand, set `VITE_API_URL` and `VITE_SOCKET_URL` in `frontend/.env.production` (copy `frontend/.env.production.example`) and run `npm run build`.
+Nothing built is committed. To build by hand (for example to test the production build locally), set `VITE_API_URL` and `VITE_SOCKET_URL` in `frontend/.env.production` (copy `frontend/.env.production.example`) and run `npm run build`; the result goes to `frontend/dist/`, which is ignored by git.
 
 ### Free-tier notes
 
@@ -142,13 +154,49 @@ The older manual way (Pages serving the built `index.html` and `assets/` committ
 
 ## Testing
 
-`security-tests/attack.js` runs about 81 attack and functional checks against a local server and prints `SECURE` or `VULNERABLE` for each. Run it after any backend change. See [`security-tests/README.md`](security-tests/README.md) for the exact commands. It needs a throwaway database and test-only settings, so never run it against the live server.
+`security-tests/attack.js` runs about 91 attack and functional checks against a local server and prints `SECURE` or `VULNERABLE` for each. Run it after any backend change. See [`security-tests/README.md`](security-tests/README.md) for the exact commands. It needs a throwaway database and test-only settings, so never run it against the live server.
 
 Unit tests use Node's built-in test runner and need no server:
 
 ```bash
 cd backend && npm test
 ```
+
+---
+
+## How it works
+
+```mermaid
+flowchart LR
+  B["Browser<br/>React site on GitHub Pages"] -- "REST API (HTTPS)" --> S["Express server<br/>on Render"]
+  S -- "live updates (Socket.IO)" --> B
+  S --> DB[("SQLite file<br/>(libsql)")]
+  DB -. "every committed change,<br/>in the background" .-> T[("Turso<br/>backup")]
+  T -. "full restore at startup" .-> DB
+  S -- "match results,<br/>on a daily call budget" --> C["CricAPI"]
+```
+
+- **The site** is a static React app. It talks to the server over a REST API and keeps a Socket.IO connection open, so bids, joins and results appear instantly for both players.
+- **The server** holds all the game rules. Every request reads and writes a local SQLite file, so answers take a few milliseconds.
+- **Turso** is a backup, not the live database. Render's free disk is wiped on every restart, so each committed change is also sent to Turso in the background, and the server copies the whole database back from Turso when it starts. Players never wait for Turso.
+- **CricAPI** provides the real IPL results. The server asks at most every 20 minutes during a match and stays under the free plan's 100 calls a day. When it has no result, an admin can enter the official one.
+- **The computer opponent** runs on the server. Its bids are written in the same transaction as yours, and its spending limit is never sent to the browser.
+- **Find an opponent** keeps a short waiting list in memory. When a second player searches, both are put into a new game and the first is told at once on a private socket channel.
+
+## How security works
+
+The game has no real money, but it is still a two-player contest, so the server never trusts the browser:
+
+- **Results come only from trusted sources:** the built-in schedule, the CricAPI feed, or an official result entered by an admin. The browser can ask the server to check a match, but it can never say who won.
+- **You can only touch your own games.** Every route that takes a game ID first checks that you are a player in it (403 otherwise) and that the game is in the right stage for that action.
+- **Who you are comes only from your login token,** checked and re-read from the database on every request. A user ID, name or role sent in a request body, URL or socket message is ignored or rejected, and every request body is limited to the fields that route expects.
+- **Live updates are sent only by the server.** A socket connection must log in when it connects, and it can only join a game it belongs to. Everything else (bids, results, players joining) is sent by the server after the change has been saved.
+- **Changes that touch several tables happen in one transaction,** so a game is never left half-updated.
+- **Admins are set in the database or by the server's environment,** never by a request. Official results can't be overwritten once set.
+- **Rate limits** slow down password guessing, mass sign-ups and mass guest accounts.
+- **Accounts the server creates itself can't be logged into.** Computer opponents have no password at all. Guests have no password and stop working after 24 hours.
+
+A script of 91 attack and functional checks ([`security-tests/attack.js`](security-tests/attack.js)) runs on every push to GitHub, and the site is only deployed if every check passes. The full audit, fixes and remaining assumptions are in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md).
 
 ---
 
@@ -194,7 +242,8 @@ frontend/
     index.css               the two themes (colour and font variables)
 security-tests/             attack and regression checks
 setup.js                    demo accounts and admin promotion
-index.html, assets/         the built site that GitHub Pages serves
+docs/screenshots/           the screenshots above
+.github/workflows/ci.yml    tests on every push; Pages deploy from main
 ```
 
 ---
