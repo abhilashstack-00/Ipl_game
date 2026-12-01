@@ -1399,3 +1399,5 @@ router.get('/live-status', authMiddleware, requireAdmin, async (req, res) => {
 });
 
 module.exports = router;
+// Used by the expired-guest cleanup (services/guests.js), so it leaves games exactly like "Leave game".
+module.exports.leaveSessionTx = leaveSessionTx;

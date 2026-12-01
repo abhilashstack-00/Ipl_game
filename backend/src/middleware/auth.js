@@ -31,10 +31,12 @@ function verifyTokenAndLoadUser(token) {
     return null;
   }
   if (!decoded || typeof decoded.id !== 'string') return null;
-  const user = db.prepare('SELECT id, username, role FROM users WHERE id = ?').get(decoded.id);
+  const user = db.prepare('SELECT id, username, role, expires_at FROM users WHERE id = ?').get(decoded.id);
   // Computer opponents ('bot') are played by the server only; no token may ever act as one.
   if (!user || user.role === 'bot') return null;
-  return user;
+  // A guest account stops working when it expires, whatever the token says.
+  if (user.role === 'guest' && !(user.expires_at > Math.floor(Date.now() / 1000))) return null;
+  return { id: user.id, username: user.username, role: user.role };
 }
 
 function authMiddleware(req, res, next) {
@@ -57,11 +59,12 @@ function requireAdmin(req, res, next) {
   next();
 }
 
-function signToken(payload) {
+// expiresIn: a jsonwebtoken duration ('7d') or a number of seconds (guest tokens).
+function signToken(payload, expiresIn = '7d') {
   // Only identity goes in the token. Roles are looked up server-side on every request.
   return jwt.sign({ id: payload.id, username: payload.username }, JWT_SECRET, {
     algorithm: JWT_ALGORITHM,
-    expiresIn: '7d',
+    expiresIn,
   });
 }
 

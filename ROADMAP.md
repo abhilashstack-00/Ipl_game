@@ -69,9 +69,10 @@ Earlier documents and commit `5420032` use older numbers: "Phase 5" there means 
 
 **Polish for reviewers**
 - [x] GitHub Actions: unit tests, frontend build and the security harness on every push (`.github/workflows/ci.yml`)
-- [~] GitHub Actions deploy of the site to Pages, after the tests pass (workflow ready; owner switches Pages source to "GitHub Actions", then remove the committed root `index.html` + `assets/`)
+- [x] GitHub Actions deploy of the site to Pages, after the tests pass (live since `5830a24`; Pages source is "GitHub Actions")
+- [ ] Remove the committed root `index.html` + `assets/` (no longer served)
 - [ ] README: screenshots of both themes, a short architecture diagram, "how security works"
-- [ ] Demo account for reviewers: published password, can't change it, data reset nightly
+- [x] "Try as guest" instead of a shared demo account: each reviewer gets their own temporary account (random name, no password, 24 hours, 10 per hour per IP); expired guests leave their games the same way "Leave game" works. Guests are left out of the Phase 5 leaderboard
 - [x] Auction screen relies on live updates and checks in every 5 s instead of every second (4x fewer requests; a bid reached the other player in 26 ms, the next team appears within 1 s of the clock running out)
 
 ## Phase 5: Season picks and the global rank  `[ ]`
@@ -79,7 +80,7 @@ Earlier documents and commit `5420032` use older numbers: "Phase 5" there means 
 - [ ] Underdog bonus (+1 for a win by a team owned by under 20% of players, ownership frozen at lock)
 - [ ] One transfer a week; changes lock at 00:00 UTC on match day
 - [ ] Scoring on the server from trusted results only, applied lazily, never twice (unique per entry and match)
-- [ ] Global leaderboard: opt-in display names, never login names; admins and bots excluded; top 100 plus your own position
+- [ ] Global leaderboard: opt-in display names, never login names; admins, bots and guests excluded; top 100 plus your own position
 - [ ] Season page in the full dashboard layout (leaderboard in the right panel); "Season" added to the sidebar and tab bar
 - [ ] Lesson from Phase 3: leaderboard computed locally, updated only when a result arrives; no heavy work on page load
 - [ ] Harness checks: over budget, fifth team, changes after the lock, leaderboard shows no login names
@@ -108,6 +109,7 @@ Earlier documents and commit `5420032` use older numbers: "Phase 5" there means 
 ---
 
 ## Backlog and loose ends (fit in where they make sense)
+- [ ] Turn a guest account into a full account (keep its game when the guest picks a name and password)
 - [ ] Report or block an offensive username (needed once strangers play each other)
 - [ ] Clean up old computer accounts (one `users` row per computer game)
 - [ ] Drop or reuse the unused `users.points` / `wins` / `losses` / `draws` columns

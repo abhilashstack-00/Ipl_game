@@ -133,6 +133,18 @@ export function Alert({ type = 'info', children, className = '' }) {
   )
 }
 
+// Shown to guest accounts: when the account ends and what that means for a game in progress.
+export function GuestNotice({ user, className = '' }) {
+  if (user?.role !== 'guest' || !user.expires_at) return null
+  const hours = Math.max(1, Math.ceil((user.expires_at * 1000 - Date.now()) / 3600000))
+  return (
+    <Alert className={className}>
+      You're playing as a guest. This account stops working in about {hours} hour{hours === 1 ? '' : 's'}, and you'll leave any game
+      still running. Log out and create an account to keep playing after that.
+    </Alert>
+  )
+}
+
 export function EmptyState({ icon: Icon, title, children, action }) {
   return (
     <div className="text-center py-12 px-4">

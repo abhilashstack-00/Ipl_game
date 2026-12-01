@@ -26,21 +26,20 @@ export function AuthProvider({ children }) {
     }
   }, [])
 
-  const login = async (username, password) => {
-    const r = await api.post('/auth/login', { username, password })
-    localStorage.setItem('ipl_token', r.data.token)
-    localStorage.setItem('ipl_user', JSON.stringify(r.data.user))
-    setUser(r.data.user)
-    return r.data.user
+  // Keeps the token and user so a page reload stays logged in.
+  const saveLogin = (data) => {
+    localStorage.setItem('ipl_token', data.token)
+    localStorage.setItem('ipl_user', JSON.stringify(data.user))
+    setUser(data.user)
+    return data.user
   }
 
-  const register = async (username, password) => {
-    const r = await api.post('/auth/register', { username, password })
-    localStorage.setItem('ipl_token', r.data.token)
-    localStorage.setItem('ipl_user', JSON.stringify(r.data.user))
-    setUser(r.data.user)
-    return r.data.user
-  }
+  const login = async (username, password) => saveLogin((await api.post('/auth/login', { username, password })).data)
+
+  const register = async (username, password) => saveLogin((await api.post('/auth/register', { username, password })).data)
+
+  // A temporary account with a random name and no password. The server ends it after 24 hours.
+  const loginAsGuest = async () => saveLogin((await api.post('/auth/guest', {})).data)
 
   const logout = () => {
     localStorage.removeItem('ipl_token')
@@ -56,7 +55,7 @@ export function AuthProvider({ children }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout, refreshUser, setUser }}>
+    <AuthContext.Provider value={{ user, loading, login, register, loginAsGuest, logout, refreshUser, setUser }}>
       {children}
     </AuthContext.Provider>
   )

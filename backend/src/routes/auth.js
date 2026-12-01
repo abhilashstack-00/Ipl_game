@@ -5,6 +5,7 @@ const db = require('../db/database');
 const { signToken } = require('../middleware/auth');
 const { isConfiguredAdmin } = require('../services/adminBootstrap');
 const { createRateLimiter, clientIp } = require('../middleware/rateLimit');
+const { GUEST_LIFETIME_SECONDS, createGuest, isReservedUsername } = require('../services/guests');
 
 const router = express.Router();
 
@@ -30,6 +31,12 @@ const registerPerIp = createRateLimiter({
   message: 'Too many new accounts from your network.',
 });
 
+// Guest accounts: fewer than sign-ups, since each one is a click with nothing to fill in.
+const guestPerIp = createRateLimiter({
+  windowMs: 60 * 60 * 1000, max: 10, key: clientIp, countWhen: (status) => status === 200,
+  message: 'Too many guest accounts from your network.',
+});
+
 const USERNAME_RE = /^[A-Za-z0-9_]{3,24}$/;
 const MAX_PASSWORD_BYTES = 72; // bcrypt ignores bytes beyond 72
 
@@ -45,6 +52,7 @@ router.post('/register', registerPerIp, async (req, res) => {
     const { username, password } = req.body;
     if (typeof username !== 'string' || typeof password !== 'string') return res.status(400).json({ error: 'Username and password required' });
     if (!USERNAME_RE.test(username)) return res.status(400).json({ error: 'Username must be 3-24 letters, numbers or underscores' });
+    if (isReservedUsername(username)) return res.status(400).json({ error: 'Usernames starting with guest_ or cpu_ are reserved. Pick another.' });
     if (password.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
     if (Buffer.byteLength(password, 'utf8') > MAX_PASSWORD_BYTES) return res.status(400).json({ error: 'Password is too long' });
 
@@ -82,8 +90,8 @@ router.post('/login', loginPerIp, loginPerAccount, async (req, res) => {
     }
 
     const user = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
-    // Computer opponents have no usable password and can never log in.
-    if (!user || user.role === 'bot') return res.status(401).json({ error: 'Invalid credentials' });
+    // Computer opponents and guests have no usable password and can never log in with one.
+    if (!user || user.role === 'bot' || user.role === 'guest') return res.status(401).json({ error: 'Invalid credentials' });
 
     const valid = await bcrypt.compare(password, user.password_hash);
     if (!valid) return res.status(401).json({ error: 'Invalid credentials' });
@@ -97,9 +105,22 @@ router.post('/login', loginPerIp, loginPerAccount, async (req, res) => {
   }
 });
 
+// POST /api/auth/guest - a temporary account with a random name, no password, gone after 24 hours.
+router.post('/guest', guestPerIp, (req, res) => {
+  try {
+    if (!onlyFields(req.body ?? {}, [])) return res.status(400).json({ error: 'Unexpected fields in request' });
+    const user = createGuest(db, uuidv4);
+    const token = signToken({ id: user.id, username: user.username }, GUEST_LIFETIME_SECONDS);
+    res.json({ token, user });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
 // GET /api/auth/me
 router.get('/me', require('../middleware/auth').authMiddleware, (req, res) => {
-  const user = db.prepare('SELECT id, username, role, credits, points, wins, losses, draws, matches_played FROM users WHERE id = ?').get(req.user.id);
+  const user = db.prepare('SELECT id, username, role, expires_at, credits, points, wins, losses, draws, matches_played FROM users WHERE id = ?').get(req.user.id);
   if (!user) return res.status(404).json({ error: 'User not found' });
   res.json({ user });
 });

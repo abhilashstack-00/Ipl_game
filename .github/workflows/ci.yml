@@ -49,7 +49,7 @@ jobs:
           # A random secret that exists only for this run; nothing here touches the live site.
           export JWT_SECRET="$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")"
           rm -rf data
-          PORT=3101 ALLOW_TEST_HELPER=true TEST_ROUND_SECONDS=2 ADMIN_USERNAMES=Env_Admin1 \
+          PORT=3101 ALLOW_TEST_HELPER=true TEST_ROUND_SECONDS=2 TEST_GUEST_SECONDS=4 ADMIN_USERNAMES=Env_Admin1 \
             node src/server.js > server.log 2>&1 &
           for i in $(seq 1 60); do curl -sf http://localhost:3101/api/health > /dev/null && break; sleep 1; done
           cd ../security-tests

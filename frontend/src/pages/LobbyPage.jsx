@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { Cpu, LogIn, Plus, Search, Users, X } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useGame } from '../context/GameContext'
-import { InviteCodeBox, Alert, Spinner, PageHeader, SectionHeading } from '../components/UI'
+import { InviteCodeBox, Alert, Spinner, PageHeader, SectionHeading, GuestNotice } from '../components/UI'
 
 const STEPS = [
   ['Start a game', 'Find an opponent online, play the computer, or send an invite code to a friend.'],
@@ -164,6 +164,8 @@ export default function LobbyPage() {
           ? 'Send this code to your opponent. The auction starts as soon as they join.'
           : 'A game is you against one opponent for the whole IPL season: another player, a friend, or the computer.'}
       </PageHeader>
+
+      <GuestNotice user={user} className="mb-6" />
 
       {waitingForOpponent ? (
         <div className="max-w-md space-y-3">

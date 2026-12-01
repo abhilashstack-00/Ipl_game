@@ -116,7 +116,18 @@ export default function Header() {
   const opponent = session?.players?.find(p => p.id !== user?.id)
   const score = sessionScore(matches, user?.id)
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    // A guest account has no password, so logging out is final. Leave the game too,
+    // so the opponent isn't left waiting for someone who can't come back.
+    if (user?.role === 'guest') {
+      const message = canLeave
+        ? "Log out of this guest account? You can't come back to it, so you'll also leave your game."
+        : "Log out of this guest account? You can't come back to it."
+      if (!window.confirm(message)) return
+      if (canLeave) {
+        try { await leaveSession() } catch { /* still log out */ }
+      }
+    }
     logout()
     navigate('/login')
   }

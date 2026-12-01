@@ -14,6 +14,7 @@ const server = http.createServer(app);
 const db = require('./db/database');
 const { verifyTokenAndLoadUser } = require('./middleware/auth');
 const { promoteConfiguredAdmins } = require('./services/adminBootstrap');
+const { startGuestCleanup } = require('./services/guests');
 
 // Re-apply admins listed in ADMIN_USERNAMES (needed on hosts where the DB can be wiped).
 promoteConfiguredAdmins(db);
@@ -147,6 +148,9 @@ io.on('connection', (socket) => {
 
 // Make io accessible to routes
 app.set('io', io);
+
+// Expired guest accounts leave their unfinished games (startup, then every 10 minutes).
+startGuestCleanup({ db, leaveSession: gameRoutes.leaveSessionTx, io });
 
 const PORT = process.env.PORT || 3001;
 server.listen(PORT, () => {

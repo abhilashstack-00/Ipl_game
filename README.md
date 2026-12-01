@@ -49,6 +49,7 @@ The site has a light theme ("scorebook") and a dark theme ("floodlight"); switch
 
 ### Pages
 
+- **Try as guest:** play straight away with a temporary account (random name, no password, ends after 24 hours).
 - **Lobby:** find an opponent online, play the computer, or create or join a game with a friend; rules and points.
 - **Auction:** home team, live bidding with a timer, both squads and the auction log.
 - **Dashboard:** score, next contest, your record and squad, recent results.

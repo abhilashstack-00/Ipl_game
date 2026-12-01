@@ -319,6 +319,8 @@ function init() {
   addColumn('auction_state', 'pass', 'INTEGER NOT NULL DEFAULT 1');
   // The most the computer will pay for the team on the block. Server-only, never sent to clients.
   addColumn('auction_state', 'bot_max', 'INTEGER');
+  // Guest accounts (role 'guest') stop working at this time (unix seconds). NULL for everyone else.
+  addColumn('users', 'expires_at', 'INTEGER');
 
   // Official results entered by an admin when the live provider has none. Global, not per session.
   db.exec(`

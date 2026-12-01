@@ -476,6 +476,57 @@ async function register(name) {
   r = await call('GET', `/game/matches/${sid}`, B.token);
   record('[functional] The remaining player keeps scoring', r.status === 200 && r.data.results.length > 0, `HTTP ${r.status}, ${r.data?.results?.length} results`);
 
+  // --- Guest accounts ("Try as guest") -------------------------------------------
+  r = await call('POST', '/auth/guest', null, {});
+  const G = r.data;
+  const gLife = (G?.user?.expires_at || 0) - Math.floor(Date.now() / 1000);
+  record('[functional] Try as guest creates a temporary guest account',
+    r.status === 200 && G.user.role === 'guest' && /^guest_[0-9a-f]{6}$/.test(G.user.username) && gLife > 0,
+    `HTTP ${r.status}, role=${G?.user?.role}, name=${G?.user?.username}, expires in ${gLife}s`);
+  r = await call('GET', '/auth/me', G?.token);
+  record('[functional] The guest token works until it expires', r.status === 200 && r.data.user.id === G.user.id, `HTTP ${r.status}`);
+  r = await call('POST', '/auth/guest', null, { role: 'admin', username: 'guest_admin' });
+  record('Guest sign-up accepts no fields (no chosen role or name)', r.status === 400, `HTTP ${r.status} ${r.data?.error || ''}`);
+  r = await call('POST', '/auth/login', null, { username: G.user.username, password: '!' });
+  record('A guest account cannot be logged into with a password', r.status === 401, `HTTP ${r.status}`);
+  const reserved = [];
+  for (const name of [`guest_${tag}`, `GUEST_${tag}`, `cpu_${tag}`]) {
+    reserved.push((await call('POST', '/auth/register', null, { username: name, password: 'password123' })).status);
+  }
+  record('Nobody can register a guest_ or cpu_ name (any letter case)', reserved.every((st) => st === 400), `HTTP ${reserved.join(', ')}`);
+  r = await call('GET', '/game/admin/matches', G.token);
+  record('A guest cannot use admin routes', r.status === 403, `HTTP ${r.status}`);
+
+  // Expiry: needs a short lifetime (server started with TEST_GUEST_SECONDS, only honoured with ALLOW_TEST_HELPER=true).
+  if (gLife <= 30) {
+    const H = await register(`host_${tag}`);
+    const hosted = await call('POST', '/game/session', G.token);
+    const gsid = hosted.data?.session?.session?.id;
+    await call('POST', '/game/session/join', H.token, { inviteCode: hosted.data?.session?.session?.inviteCode });
+    const hView = (await call('GET', '/game/session', H.token)).data?.session;
+    const hSock = await connect(H.token);
+    const hEvents = [];
+    hSock.socket.on('state-update', (p) => hEvents.push(p?.event));
+    await new Promise((resolve) => hSock.socket.emit('join-session', { sessionId: gsid }, resolve));
+    // A token the attacker re-signed with a long expiry must still stop working when the account expires.
+    const longToken = jwt.sign({ id: G.user.id, username: G.user.username }, SECRET, { algorithm: 'HS256', expiresIn: '7d' });
+    await sleep((gLife + 3) * 1000);
+    const expiredMe = await call('GET', '/auth/me', G.token);
+    const longMe = await call('GET', '/auth/me', longToken);
+    record('An expired guest account is refused, even with a long-lived token', expiredMe.status === 401 && longMe.status === 401,
+      `own token HTTP ${expiredMe.status}, 7-day token HTTP ${longMe.status}`);
+    const gSock = await connect(G.token);
+    record('An expired guest cannot open a live connection', !gSock.ok, gSock.ok ? 'connected' : `refused: ${gSock.err}`);
+    gSock.socket.close();
+    const hAfter = (await call('GET', '/game/session', H.token)).data?.session;
+    record('[functional] An expired guest\'s unfinished game is closed, and the other player is told',
+      hView?.session?.id === gsid && !hAfter && hEvents.includes('session-ended'),
+      `before: ${hView?.session?.status}, after: ${hAfter ? hAfter.session.status : 'no game'}, events: ${hEvents.join(', ') || 'none'}`);
+    hSock.socket.close();
+  } else {
+    console.log('(skipped guest expiry checks: start the server with TEST_GUEST_SECONDS=4)');
+  }
+
   // --- Rate limits (run last: they lock this IP out of logins for 15 minutes) ---
   const lim = await register(`lim_${tag}`);
   const login = (username, password, headers) => call('POST', '/auth/login', null, { username, password }, headers);
@@ -510,6 +561,14 @@ async function register(name) {
     sprayTries++;
   }
   record('Guessing across many usernames from one IP is rate limited', r.status === 429, `blocked after ${sprayTries} more failures: HTTP ${r.status}`);
+
+  let guests = 0;
+  for (let i = 0; i < 15; i++) {
+    r = await call('POST', '/auth/guest', null, {});
+    if (r.status !== 200) break;
+    guests++;
+  }
+  record('Creating guest accounts from one IP is rate limited', r.status === 429, `${guests} more guests, then HTTP ${r.status} ${r.data?.error || ''}`);
 
   // Outsider room membership, evaluated last so it covers every broadcast above.
   record('Outsider receives events from a room it is not in', outsiderEvents.length === 0,
