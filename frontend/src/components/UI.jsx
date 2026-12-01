@@ -18,8 +18,8 @@ export function TeamChip({ teamId, size = 'md', className = '' }) {
   const t = getTeam(teamId)
   return (
     <span
-      className={`score inline-flex items-center justify-center rounded ${CHIP_SIZES[size]} ${className}`}
-      style={{ background: t.bg, color: t.color }}
+      className={`score inline-flex items-center justify-center ${size === 'sm' ? 'rounded-lg' : 'rounded-[10px]'} ${CHIP_SIZES[size]} ${className}`}
+      style={{ background: t.bg, color: t.color, boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.22)' }}
       title={t.name}
       aria-label={t.name}
     >
@@ -42,27 +42,40 @@ export function Avatar({ name, highlight = false, size = 'md' }) {
   )
 }
 
-// Broadcast-style score strip: you on the left, opponent on the right.
-export function ScoreStrip({ me, opponent, mine = 0, theirs = 0, className = '' }) {
+// The "Your game" hero card: you on the left, your opponent on the right, the score between.
+export function ScoreStrip({ me, opponent, mine = 0, theirs = 0, className = '', label = 'Your game' }) {
+  const leading = mine > theirs ? 'You lead' : theirs > mine ? `${opponent?.username || 'Opponent'} leads` : 'All square'
   return (
-    <div
-      className={`grid grid-cols-[1fr_auto_1fr] items-stretch border border-line rounded-card overflow-hidden bg-surface ${className}`}
-      aria-label={`Score: you ${mine}, ${opponent?.username || 'opponent'} ${theirs}`}
+    <section
+      className={`card px-5 py-4 sm:px-6 sm:py-5 ${className}`}
+      aria-label={`${label}. Score: you ${mine}, ${opponent?.username || 'opponent'} ${theirs}`}
     >
-      <div className="px-3 py-2 min-w-0">
-        <div className="eyebrow">You</div>
-        <div className="text-sm font-medium truncate">{me?.username || '—'}</div>
+      <div className="flex items-center justify-between gap-3 mb-3">
+        <span className="eyebrow">{label}</span>
+        <span className="eyebrow">{leading}</span>
       </div>
-      <div className="score flex items-center gap-2 px-4 bg-inset text-3xl" aria-hidden="true">
-        <span className={mine >= theirs ? 'text-ink' : 'text-ink-2'}>{mine}</span>
-        <span className="text-muted text-xl">–</span>
-        <span className={theirs > mine ? 'text-ink' : 'text-ink-2'}>{theirs}</span>
+      <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 sm:gap-6">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="hidden sm:inline-flex"><Avatar name={me?.username} highlight /></span>
+          <div className="min-w-0">
+            <div className="display text-lg sm:text-2xl truncate">{me?.username || '—'}</div>
+            <div className="eyebrow">You</div>
+          </div>
+        </div>
+        <div className="score flex items-center gap-2 sm:gap-3 text-4xl sm:text-5xl" aria-hidden="true">
+          <span className={mine >= theirs ? 'text-ink' : 'text-ink-2'}>{mine}</span>
+          <span className="text-muted text-2xl">–</span>
+          <span className={theirs > mine ? 'text-ink' : 'text-ink-2'}>{theirs}</span>
+        </div>
+        <div className="flex items-center justify-end gap-3 min-w-0 text-right">
+          <div className="min-w-0">
+            <div className="display text-lg sm:text-2xl truncate">{opponent?.username || 'Waiting…'}</div>
+            <div className="eyebrow">{opponent?.left ? 'Left the game' : 'Opponent'}</div>
+          </div>
+          <span className="hidden sm:inline-flex"><Avatar name={opponent?.username} /></span>
+        </div>
       </div>
-      <div className="px-3 py-2 min-w-0 text-right">
-        <div className="eyebrow">{opponent?.left ? 'Left the game' : 'Opponent'}</div>
-        <div className="text-sm font-medium truncate">{opponent?.username || 'Waiting…'}</div>
-      </div>
-    </div>
+    </section>
   )
 }
 
@@ -167,7 +180,7 @@ export function Modal({ open, onClose, title, children, width = 'max-w-md' }) {
         role="dialog"
         aria-modal="true"
         aria-label={typeof title === 'string' ? title : undefined}
-        className={`card w-full ${width} p-5 sm:p-6 fade-in rounded-b-none sm:rounded-card max-h-[90vh] overflow-y-auto focus:outline-none`}
+        className={`card card-solid w-full ${width} p-5 sm:p-6 fade-in rounded-b-none sm:rounded-card max-h-[90vh] overflow-y-auto focus:outline-none`}
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4 mb-4">
@@ -188,11 +201,11 @@ const TOAST_COLORS = { success: 'text-win', danger: 'text-loss', warning: 'text-
 
 export function ToastContainer({ notifications }) {
   return (
-    <div className="fixed z-50 bottom-4 inset-x-4 sm:inset-x-auto sm:right-4 sm:w-80 flex flex-col gap-2" aria-live="polite">
+    <div className="fixed z-50 bottom-24 md:bottom-4 inset-x-4 sm:inset-x-auto sm:right-4 sm:w-80 flex flex-col gap-2" aria-live="polite">
       {notifications.map(n => {
         const Icon = TOAST_ICONS[n.type] || Info
         return (
-          <div key={n.id} className="card flex gap-2.5 px-3.5 py-3 text-sm fade-in shadow-lg shadow-black/10">
+          <div key={n.id} className="card card-solid flex gap-2.5 px-3.5 py-3 text-sm fade-in">
             <Icon size={18} className={`flex-shrink-0 mt-px ${TOAST_COLORS[n.type] || TOAST_COLORS.info}`} aria-hidden="true" />
             <span>{n.msg}</span>
           </div>
@@ -212,7 +225,7 @@ export function InviteCodeBox({ code }) {
     } catch { /* clipboard blocked: the code is still visible to copy by hand */ }
   }
   return (
-    <div className="flex items-center gap-3 border border-line rounded-card bg-surface px-4 py-3">
+    <div className="card flex items-center gap-3 px-4 py-3">
       <div className="flex-1 min-w-0">
         <div className="eyebrow">Invite code</div>
         <div className="score text-3xl tracking-[0.2em]">{code}</div>

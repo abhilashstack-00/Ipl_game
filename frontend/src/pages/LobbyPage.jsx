@@ -236,7 +236,7 @@ export default function LobbyPage() {
                       role="radio"
                       aria-checked={difficulty === value}
                       onClick={() => setDifficulty(value)}
-                      className={`px-4 py-2 text-sm rounded border transition-colors ${difficulty === value ? 'bg-surface border-line text-ink font-medium' : 'border-transparent text-muted hover:text-ink'}`}
+                      className={`px-4 py-2 text-sm rounded border transition-colors ${difficulty === value ? 'bg-[var(--glass-strong)] border-[color:var(--glass-edge)] shadow-[inset_0_1px_0_var(--glass-hi)] text-ink font-medium' : 'border-transparent text-muted hover:text-ink'}`}
                     >
                       {label}
                     </button>

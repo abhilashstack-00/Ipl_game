@@ -42,7 +42,7 @@ export default function ServerGate({ children }) {
     <div className="min-h-screen flex flex-col">
       <div className="flex justify-end p-3"><ThemeToggle /></div>
       <main className="flex-1 flex items-center justify-center px-4 pb-16">
-        <div className="max-w-sm text-center fade-in">
+        <div className="card max-w-sm w-full text-center fade-in px-6 py-10">
           <Wordmark className="text-3xl" />
           <div className="flex justify-center my-8 text-accent"><Spinner size="lg" label="Starting the server" /></div>
           <h1 className="font-medium text-lg">Waking up the game server</h1>

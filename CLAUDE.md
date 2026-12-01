@@ -54,8 +54,17 @@ Vite proxies `/api` and `/socket.io` to `localhost:3002`.
 - `backend/src/server.js` also logs `[slow] METHOD /path status ms (db: calls, ms, writes waiting for Turso)` for requests over `SLOW_REQUEST_MS` (500), with ids stripped.
 - `backend/src/db/iplData.js`: teams and the static IPL 2026 schedule
 - `frontend/src/context/GameContext.jsx`: API calls and socket listeners (incl. `chooseSide` for matches where one player owns both teams)
-- `frontend/src/index.css` + `tailwind.config.js`: the two themes. Light = "scorebook", dark = "floodlight". Colours are CSS variables (`--c-*`) exposed as Tailwind colours (`bg-surface`, `text-ink`, `text-muted`, `bg-primary`, `text-accent`, `text-win/loss/draw`); fonts via `display`/`score` classes. `ThemeContext.jsx` toggles `data-theme`; `index.html` sets it before React loads.
-- `frontend/src/components/UI.jsx`: shared UI (`TeamChip`, `ScoreStrip`, `Modal` via portal, `Alert`, toasts). `MatchBits.jsx`: `MatchRow`, `SidePicker`, `PointsTag`.
+- `frontend/src/index.css` + `tailwind.config.js`: the two themes and the glass look (Phase 5).
+  - Light = "scorebook": cream, deep red `138 44 31`, serif headings. Dark = "floodlight": near-black, yellow `242 179 61` with a gold shine (`--primary-sheen`, `.shine-text`), condensed headings.
+  - Colours are CSS variables (`--c-*`) exposed as Tailwind colours (`bg-surface`, `text-ink`, `text-muted`, `bg-primary`, `text-accent`, `text-win/loss/draw`). Fonts via the `display`/`score` classes.
+  - Glass variables: `--glass`, `--glass-strong`, `--glass-solid`, `--glass-edge`, `--glass-hi`, `--glass-shadow`, `--field`. The page's faint ambient light is `--ambient`.
+  - Classes: `.card` and `.glass` are frosted panels; `.card-solid` is near-opaque, for dialogs and toasts.
+  - Corners: `--radius` 12px (controls), `--radius-card` 18px (cards); tags use `rounded-lg`, team chips 8–10px.
+  - Fallback: solid surfaces without `backdrop-filter`, or with `prefers-reduced-transparency`.
+  - `ThemeContext.jsx` toggles `data-theme`; `index.html` sets it before React loads.
+- `frontend/src/components/Header.jsx`: the app shell. `useNavItems()` gives the destinations for the current state (Play, or Auction, or Dashboard/Fixtures/Head-to-head, plus Admin). They're shown by `SideRail` (desktop, md+, fixed icon sidebar), `TabBar` (phones, hidden with fewer than 2 items) and the glass top bar `Header`. Add new sections (Season, Predictions, Leagues) to `useNavItems`.
+- `frontend/src/components/UI.jsx`: shared UI (`TeamChip`, `ScoreStrip` = the "Your game" hero card, `Modal` via portal, `Alert`, toasts). `MatchBits.jsx`: `MatchRow`, `SidePicker`, `PointsTag`.
+- `ROADMAP.md`: every phase's tasks with checkboxes. Keep it ticked as work lands.
 - `frontend/src/utils/matches.js`: reads match data (`sideOwners`, `pointsForMatch`, `sessionScore`). The in-game score is summed from this game's processed matches, not from `users.points`.
 - `frontend/src/components/ServerGate.jsx`: waits for `/api/health` and shows "Waking up the game server" during Render cold starts.
 - Pages: Lobby, Auction, Dashboard, Fixtures (`MatchesPage.jsx`, `#/game/matches`), Head-to-head (`#/game/h2h`), Admin (`#/admin`, backed by `GET /api/game/admin/matches`).
@@ -110,5 +119,10 @@ Use a throwaway database: keep the Turso lines in `backend/.env` commented out, 
 - Commits and PRs carry no AI attribution (no `Co-Authored-By: Claude` or session links). The owner is the only author.
 - Keep diffs focused. Don't rewrite unrelated code or add dependencies without a reason.
 - Match the existing style: 2-space indent, single quotes. No semicolons in the frontend; semicolons in the backend.
-- Frontend design: use the theme tokens, never raw hex (team colours in `iplData.js` are the one exception). No gradients, glows or emoji; icons come from `lucide-react`. Sentence case, not ALL CAPS (the dark theme's `display` font uppercases itself). Check both themes and a 375px-wide phone.
+- Frontend design: use the theme tokens, never raw hex. The exceptions are team colours in `iplData.js` and the glass and shine values defined in `index.css`.
+  - Glass panels (`.card`/`.glass`) with soft corners.
+  - Gradients and glows are allowed only as the faint page light (`--ambient`), the dark theme's gold shine on primary buttons and the logo, and soft shadows. The owner rejected stronger background colour, and turning yellow into gold.
+  - No emoji; icons come from `lucide-react`. Sentence case, not ALL CAPS (the dark theme's `display` font uppercases itself).
+  - No betting language or visuals, no IPL, team or player logos or photos.
+  - Check both themes and a 375px-wide phone.
 - Explain changes in plain language. The owner is learning and wants to understand the reasoning.

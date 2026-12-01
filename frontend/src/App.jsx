@@ -3,7 +3,7 @@ import { HashRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { GameProvider, useGame } from './context/GameContext'
 import { ThemeProvider } from './context/ThemeContext'
-import Header from './components/Header'
+import Header, { SideRail, TabBar } from './components/Header'
 import ServerGate from './components/ServerGate'
 import { Spinner, ToastContainer } from './components/UI'
 import LoginPage from './pages/LoginPage'
@@ -31,8 +31,10 @@ function AppContent() {
   const { notifications } = useGame()
   return (
     <>
+      {user && <SideRail />}
       {user && <Header />}
-      <main id="main">
+      {/* Room for the sidebar (desktop) and the bottom tab bar (phones). */}
+      <main id="main" className={user ? 'md:pl-[88px] pb-28 md:pb-10' : ''}>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
@@ -49,6 +51,7 @@ function AppContent() {
           <Route path="*" element={<Navigate to="/lobby" replace />} />
         </Routes>
       </main>
+      {user && <TabBar />}
       <ToastContainer notifications={notifications || []} />
     </>
   )
