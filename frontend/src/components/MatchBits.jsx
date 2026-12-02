@@ -70,11 +70,11 @@ export function MatchRow({ match, myId, opponentName, onPickSide, picking, showD
   } else if (pickable) {
     status = <SidePicker match={match} onPick={onPickSide} busy={picking === match.id} />
   } else if (match.bothSameUser && owners.needsChoice && state !== 'upcoming') {
-    status = <span className="text-xs text-muted">No side picked · not scored</span>
+    status = <span className="text-xs text-muted">Not scored: no side picked</span>
   } else if (match.bothSameUser && owners.needsChoice) {
     status = <span className="text-xs text-muted">{opponentName} picks a side</span>
   } else if (state === 'today') {
-    status = <span className="tag-accent"><span className="live-dot w-1.5 h-1.5 rounded-full bg-accent" aria-hidden="true" />Today</span>
+    status = <span className="tag-accent"><span className="w-1.5 h-1.5 rounded-full bg-accent" aria-hidden="true" />Today</span>
   } else if (state === 'awaiting') {
     status = <span className="text-xs text-muted">Waiting for result</span>
   } else if (counted) {

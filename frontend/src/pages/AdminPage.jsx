@@ -114,9 +114,8 @@ export default function AdminPage() {
   const upcomingShown = showAllUpcoming ? upcoming : upcoming.slice(0, 5)
 
   return (
-    <div className="max-w-5xl mx-auto px-4 py-6 sm:py-8 fade-in">
+    <div className="max-w-5xl mx-auto px-4 py-6 sm:py-8">
       <PageHeader
-        eyebrow="Admin"
         title="Match results"
         actions={
           <button className="btn-secondary" onClick={load} disabled={loading} aria-label="Refresh match list">
@@ -171,7 +170,7 @@ export default function AdminPage() {
                       <span className="tag-win">{outcomeText(match)}</span>
                       <span className="tag-neutral">
                         {SOURCE_LABELS[match.source] || match.source}
-                        {match.source === 'admin' && match.enteredBy ? ` · ${match.enteredBy}` : ''}
+                        {match.source === 'admin' && match.enteredBy ? `, by ${match.enteredBy}` : ''}
                       </span>
                     </Row>
                   ))}
@@ -226,7 +225,7 @@ export default function AdminPage() {
                   <dt className="text-ink-2">Live feed calls today</dt>
                   <dd className="score">
                     {data.live.callsToday} of {data.live.dailyCallLimit}
-                    <span className="text-muted"> · {data.live.mode === 'match-window' ? 'match day, every' : 'quiet, every'} {Math.round(data.live.refreshEveryMs / 60000)} min</span>
+                    <span className="text-muted">. {data.live.mode === 'match-window' ? 'Match day: checks every' : 'No match today: checks every'} {Math.round(data.live.refreshEveryMs / 60000)} min</span>
                   </dd>
                 </div>
               )}
@@ -255,7 +254,7 @@ export default function AdminPage() {
               <TeamChip teamId={pending.match.team2} size="lg" />
             </div>
             <div>
-              <div className="eyebrow">{formatDate(pending.match.date)} · {pending.match.venue}</div>
+              <div className="text-sm text-muted">{formatDate(pending.match.date)}, {pending.match.venue}</div>
               <div className="display text-2xl mt-1">
                 {pending.isDraw ? 'Tie or no result' : `${getTeam(pending.winnerTeamId).name} won`}
               </div>

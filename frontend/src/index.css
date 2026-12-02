@@ -33,10 +33,14 @@
 
   --font-display: 'Source Serif 4', Georgia, serif;
   --font-body: 'IBM Plex Sans', system-ui, sans-serif;
-  --font-score: 'IBM Plex Mono', ui-monospace, monospace;
+  --font-score: 'Source Serif 4', Georgia, serif;
   --display-weight: 600;
   --display-case: none;
   --display-tracking: -0.01em;
+  /* Scoreboard plates: dark tin plates with chalk-white numbers, the same object in both themes. */
+  --plate-bg: 34 32 29;
+  --plate-ink: 240 236 226;
+  --plate-lit: 242 179 61;
   --radius: 12px;
   --radius-card: 18px;
 
@@ -75,8 +79,11 @@
   --font-body: 'IBM Plex Sans', system-ui, sans-serif;
   --font-score: 'Barlow Condensed', 'Arial Narrow', sans-serif;
   --display-weight: 600;
-  --display-case: uppercase;
-  --display-tracking: 0.02em;
+  --display-case: none;
+  --display-tracking: 0.005em;
+  --plate-bg: 5 7 10;
+  --plate-ink: 237 234 226;
+  --plate-lit: 242 179 61;
   --radius: 12px;
   --radius-card: 18px;
 
@@ -131,7 +138,6 @@
     font-weight: 600;
     line-height: 1;
   }
-  .eyebrow { @apply text-xs text-muted; }
 
   /* Frosted glass. .card is the everyday panel; .glass is the same material for bars and rails;
      .card-solid is nearly opaque, for dialogs and notifications that sit over busy content. */
@@ -191,16 +197,42 @@
   .tag-neutral { @apply tag bg-inset text-ink-2; }
 
   .divide-rows > * + * { @apply border-t border-line; }
+  /* A list straight on the page (no card): rules between rows, text lined up with the heading. */
+  .rows { @apply border-y border-line; }
+  .rows > * + * { @apply border-t border-line; }
+  .rows > li { padding-left: 0; padding-right: 0; }
 }
+
+/* Scoreboard plates. One plate per digit, like the numbers hung on a manual cricket scoreboard.
+   Barlow Condensed in both themes: plates are signage, not text. */
+.plates { display: inline-flex; gap: 0.2em; vertical-align: middle; }
+.plate {
+  display: inline-grid;
+  place-items: center;
+  width: 0.78em;
+  height: 1.12em;
+  border-radius: 0.12em;
+  background: rgb(var(--plate-bg));
+  color: rgb(var(--plate-ink));
+  font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.45), inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+  overflow: hidden;
+}
+.plate-lit { color: rgb(var(--plate-lit)); }
+/* The one animation on the site: when a number changes, the new plate drops into place,
+   like the scoreboard operator hanging a new number. Only the digits that changed move. */
+.plate-flip > span { display: block; animation: plateIn 0.28s cubic-bezier(0.2, 0.8, 0.3, 1); }
+@keyframes plateIn { from { transform: translateY(-70%); opacity: 0; } to { transform: none; opacity: 1; } }
 
 .fade-in { animation: fadeIn 0.2s ease-out; }
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 
-.live-dot { animation: livePulse 1.6s ease-in-out infinite; }
-@keyframes livePulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .fade-in, .live-dot { animation: none; }
+  .fade-in, .plate-flip > span { animation: none; }
 }
 
 /* Without blur (older browsers) or when the device asks for less transparency, glass becomes

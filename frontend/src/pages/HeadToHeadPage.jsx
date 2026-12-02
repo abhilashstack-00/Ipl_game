@@ -33,7 +33,7 @@ export default function HeadToHeadPage() {
   const teamRecord = (teamId) => {
     const played = all.filter(m => (m.team1 === teamId || m.team2 === teamId) && m.result && !m.result.isDraw)
     const w = played.filter(m => m.result.winner === teamId).length
-    return `${w}–${played.length - w}`
+    return `${w} won, ${played.length - w} lost`
   }
 
   const rows = [
@@ -45,8 +45,10 @@ export default function HeadToHeadPage() {
   ]
 
   return (
-    <div className="max-w-5xl mx-auto px-4 py-6 sm:py-8 fade-in">
-      <PageHeader eyebrow={`${mine.played} contest${mine.played === 1 ? '' : 's'} played`} title="Head-to-head" />
+    <div className="max-w-5xl mx-auto px-4 py-6 sm:py-8">
+      <PageHeader title="Head-to-head">
+        {mine.played ? `${mine.played} contest${mine.played === 1 ? '' : 's'} played so far.` : 'No contests played yet.'}
+      </PageHeader>
       <ScoreStrip me={me} opponent={opponent} mine={mine.me} theirs={mine.them} className="mb-6" />
 
       <table className="w-full text-sm mb-10 max-w-xl">
@@ -76,7 +78,7 @@ export default function HeadToHeadPage() {
               <Avatar name={p?.username} highlight={i === 0} size="sm" />
               <h2 className="display text-xl">{i === 0 ? 'Your squad' : `${oppName}'s squad`}</h2>
             </div>
-            <ul className="card divide-rows">
+            <ul className="rows">
               {(p?.teams || []).map(t => (
                 <li key={t.teamId} className="flex items-center gap-3 px-4 py-2.5">
                   <TeamChip teamId={t.teamId} />
@@ -85,12 +87,9 @@ export default function HeadToHeadPage() {
                       {getTeam(t.teamId).name}
                       {t.isHome && <Home size={13} className="text-muted flex-shrink-0" aria-label="Home team" />}
                     </div>
-                    <div className="eyebrow">{t.pricePaid ? `${t.pricePaid} credits` : 'Free'}{t.autoAssigned ? ' · base price' : ''}</div>
+                    <div className="text-xs text-muted">{t.isHome ? 'Home team, free' : t.autoAssigned ? `${t.pricePaid} credits, at base price` : `${t.pricePaid} credits`}</div>
                   </div>
-                  <div className="text-right">
-                    <div className="score text-lg">{teamRecord(t.teamId)}</div>
-                    <div className="eyebrow">W–L</div>
-                  </div>
+                  <div className="text-sm text-ink-2 text-right whitespace-nowrap">{teamRecord(t.teamId)}</div>
                 </li>
               ))}
               {!p?.teams?.length && <li className="px-4 py-6 text-sm text-muted text-center">No teams.</li>}
@@ -102,7 +101,7 @@ export default function HeadToHeadPage() {
       <section aria-labelledby="history-heading">
         <SectionHeading id="history-heading">Contest history</SectionHeading>
         {history.length ? (
-          <ul className="card divide-rows">
+          <ul className="rows">
             {history.map(m => <MatchRow key={m.id} match={m} myId={myId} opponentName={oppName} />)}
           </ul>
         ) : (

@@ -72,6 +72,7 @@ Earlier documents and commit `5420032` use older numbers: "Phase 5" there means 
 - [x] GitHub Actions deploy of the site to Pages, after the tests pass (live since `5830a24`; Pages source is "GitHub Actions")
 - [x] Removed the committed root `index.html` + `assets/` (no longer served)
 - [x] README: screenshots of both themes and a phone, an architecture diagram (Mermaid), "How security works"
+- [x] Design pass (2 Dec 2026): scoreboard plates for the bid, clock and score; template habits removed (capital headings, labels above content, "·" strings, arrows, monospace numbers, identical cards, page fade-ins); login pitch and empty screens rewritten
 - [x] Extra: short pages no longer show a differently coloured strip below the content; on phones, notifications sit at the top (newest only) instead of over the bid buttons
 - [x] "Try as guest" instead of a shared demo account: each reviewer gets their own temporary account (random name, no password, 24 hours, 10 per hour per IP); expired guests leave their games the same way "Leave game" works. Guests are left out of the Phase 5 leaderboard
 - [x] Auction screen relies on live updates and checks in every 5 s instead of every second (4x fewer requests; a bid reached the other player in 26 ms, the next team appears within 1 s of the clock running out)
@@ -125,3 +126,8 @@ Earlier documents and commit `5420032` use older numbers: "Phase 5" there means 
 - No IPL, team or player logos and photos; coloured team chips instead.
 - Dashboard layout grows with real content; no empty or placeholder panels.
 - Both themes and a 375 px phone checked for every UI change.
+- Scoreboard plates (`Plates` in `UI.jsx`) only for the numbers that matter most: the auction's highest bid and clock, and the game score. Dark plates with chalk numbers in both themes; the clock's plates are lit yellow. Everything around them stays quiet.
+- One animation: a plate that changes drops into place. No page fade-ins, no pulsing dots, no hover effects on every card. `prefers-reduced-motion` turns it off.
+- Sentence case everywhere (no capitals for headings or labels). No small labels above content that only repeat it, no "A · B · C" strings, no "→" after links, no monospace numbers: write a plain sentence or a real heading instead.
+- Cards only for the most important thing on a page (the team up for auction, your score, the next contest, the ways to start a game). Lists sit on the page with rules between rows (`.rows`).
+- Copy says what happens in plain words; empty screens say what to do next.

@@ -4,7 +4,7 @@ import { Gavel, Home, Play, SkipForward } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useGame } from '../context/GameContext'
 import { IPL_TEAMS, getTeam, MAX_TEAMS, STARTING_CREDITS } from '../utils/iplData'
-import { TeamChip, Avatar, Modal, Alert, Spinner, PageHeader, SectionHeading, InviteCodeBox } from '../components/UI'
+import { TeamChip, Avatar, Modal, Alert, Spinner, PageHeader, SectionHeading, InviteCodeBox, Plates } from '../components/UI'
 
 const DIFFICULTY_LABELS = { easy: 'Easy', normal: 'Normal', hard: 'Hard' }
 
@@ -187,9 +187,8 @@ export default function AuctionPage() {
         .filter(v => v >= minBid && v <= myCredits)
     : []
   return (
-    <div className="max-w-6xl mx-auto px-4 py-8 fade-in">
+    <div className="max-w-6xl mx-auto px-4 py-8">
       <PageHeader
-        eyebrow={vsComputer ? `Against the computer · ${difficultyLabel} · auction` : `Game ${session.session.inviteCode} · auction`}
         title={title}
         actions={auctionComplete && (
           <button className="btn-primary py-3 px-5" onClick={handleFinalize} disabled={loading === 'finalize'}>
@@ -197,6 +196,7 @@ export default function AuctionPage() {
           </button>
         )}
       >
+        {vsComputer && `You're playing the computer on ${difficultyLabel}. `}
         {!bothPlayersReady
           ? 'Send your opponent the code below. The auction starts when they join.'
           : auctionComplete
@@ -226,45 +226,50 @@ export default function AuctionPage() {
 
       {/* On the block */}
       {isRunning && (
-        <section className="card p-5 mb-8" aria-label="Team up for auction">
-          <div className="flex flex-wrap items-center gap-5">
+        <section className="card p-5 sm:p-6 mb-8" aria-label="Team up for auction">
+          <div className="flex items-center gap-4">
             <TeamChip teamId={activeTeamId} size="lg" />
-            <div className="flex-1 min-w-[12rem]">
-              <div className="flex items-center gap-2 eyebrow">
-                <span className="live-dot w-2 h-2 rounded-full bg-accent" aria-hidden="true" />{lastChance ? 'Last chance' : 'On the block'}
-              </div>
-              <div className="display text-2xl">{getTeam(activeTeamId).name}</div>
-              <p className="text-sm text-ink-2">Base price {getTeam(activeTeamId).basePrice} credits</p>
-            </div>
-            <div className="text-right">
-              <div className="eyebrow">Time left</div>
-              <div className={`score text-5xl ${secondsLeft <= 5 ? 'text-accent' : ''}`} aria-live="off">{secondsLeft}<span className="text-2xl text-muted">s</span></div>
+            <div className="min-w-0">
+              <div className="display text-2xl sm:text-3xl">{getTeam(activeTeamId).name}</div>
+              <p className="text-sm text-ink-2 flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-accent flex-shrink-0" aria-hidden="true" />
+                {lastChance ? 'Last chance' : 'Up now'}, base price {getTeam(activeTeamId).basePrice} credits
+              </p>
             </div>
           </div>
 
-          <div className="mt-5 pt-4 border-t border-line flex flex-wrap items-end justify-between gap-4">
-            <div aria-live="polite">
-              <div className="eyebrow">Highest bid</div>
-              {highBid ? (
-                <div className="flex items-baseline gap-2">
-                  <span className="score text-4xl">{highBid.amount}</span>
-                  <span className={iLead ? 'font-medium text-win' : 'text-ink-2'}>{iLead ? 'You' : highBid.username}</span>
-                </div>
-              ) : (
-                <div className="text-ink-2 py-2">No bids yet</div>
-              )}
-              {opponentPassed && <div className="text-sm text-muted mt-1">{opponentName} passed</div>}
+          <div className="mt-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-5">
+            <div className="flex items-end gap-6 sm:gap-8">
+              <div aria-live="polite">
+                {highBid ? (
+                  <>
+                    <Plates value={highBid.amount} className="text-5xl sm:text-6xl" label={`Highest bid ${highBid.amount} credits, ${iLead ? 'yours' : highBid.username}`} />
+                    <div className={`mt-2 text-sm ${iLead ? 'font-medium text-win' : 'text-ink-2'}`}>
+                      Highest bid, {iLead ? 'yours' : highBid.username}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <Plates value={0} minDigits={2} flip={false} className="text-5xl sm:text-6xl opacity-60" label="No bids yet" />
+                    <div className="mt-2 text-sm text-ink-2">No bids yet</div>
+                  </>
+                )}
+              </div>
+              <div>
+                <Plates value={secondsLeft} minDigits={2} lit flip={false} className="text-5xl sm:text-6xl" label={`${secondsLeft} seconds left`} />
+                <div className="mt-2 text-sm text-ink-2">Seconds left</div>
+              </div>
             </div>
 
-            <div className="flex flex-wrap gap-2 w-full sm:w-auto sm:justify-end" role="group" aria-label="Your move">
+            <div className="flex flex-wrap gap-2 w-full lg:w-auto lg:justify-end" role="group" aria-label="Your move">
               {squadFull ? <span className="text-sm text-muted">Your squad is full</span>
                 : iPassed ? <span className="text-sm text-muted">You passed on this team</span>
                 : iLead ? <span className="text-sm text-ink-2">You're winning. {opponentPassed ? 'It is yours.' : `${opponentName} can still beat it.`}</span>
                 : (
                   <>
-                    {quickBids.map(v => (
-                      <button key={v} className="btn-primary py-2.5 px-4 score text-lg flex-1 sm:flex-none" onClick={() => submitBid(v)} disabled={!!loading} aria-label={`Bid ${v} credits`}>
-                        {loading === `bid_${v}` ? <Spinner size="sm" label="Bidding" /> : v}
+                    {quickBids.map((v, i) => (
+                      <button key={v} className="btn-primary py-2.5 px-4 score text-lg flex-1 sm:flex-none whitespace-nowrap" onClick={() => submitBid(v)} disabled={!!loading} aria-label={`Bid ${v} credits`}>
+                        {loading === `bid_${v}` ? <Spinner size="sm" label="Bidding" /> : i === 0 ? `Bid ${v}` : v}
                       </button>
                     ))}
                     <button className="btn-secondary py-2.5 px-4 flex-1 sm:flex-none whitespace-nowrap" onClick={() => setShowBidModal(true)} disabled={!!loading}>
@@ -275,6 +280,7 @@ export default function AuctionPage() {
                     </button>
                   </>
                 )}
+              {opponentPassed && !iLead && <div className="w-full text-sm text-muted lg:text-right">{opponentName} passed</div>}
             </div>
           </div>
           <div className="h-1 bg-inset rounded-full mt-5 overflow-hidden" aria-hidden="true">
@@ -291,7 +297,7 @@ export default function AuctionPage() {
           )
           const isMe = p.id === user?.id
           const credits = p.credits ?? STARTING_CREDITS
-          const role = isMe ? 'You' : p.isComputer ? `Computer · ${difficultyLabel}` : 'Opponent'
+          const role = isMe ? 'You' : p.isComputer ? `Computer on ${difficultyLabel}` : 'Opponent'
           return (
             <section key={p.id} className="card p-5" aria-label={isMe ? 'Your squad' : `${p.username}'s squad`}>
               <div className="flex items-center justify-between gap-3 mb-4">
@@ -299,12 +305,12 @@ export default function AuctionPage() {
                   <Avatar name={p.username} highlight={isMe} />
                   <div className="min-w-0">
                     <div className="font-medium truncate">{p.username}</div>
-                    <div className="eyebrow">{role} · {p.teams?.length || 0} of {MAX_TEAMS} teams</div>
+                    <div className="text-xs text-muted">{role}, {p.teams?.length || 0} of {MAX_TEAMS} teams</div>
                   </div>
                 </div>
                 <div className="text-right">
                   <div className="score text-3xl">{credits}</div>
-                  <div className="eyebrow">credits left</div>
+                  <div className="text-xs text-muted">credits left</div>
                 </div>
               </div>
               <ul className="flex flex-wrap gap-2" aria-label="Teams">
@@ -328,7 +334,7 @@ export default function AuctionPage() {
 
       {/* Teams */}
       <SectionHeading aside={`${IPL_TEAMS.filter(t => !myTeamIds.includes(t.id) && !opponentTeamIds.includes(t.id)).length} unsold`}>All teams</SectionHeading>
-      <ul className="card divide-rows mb-10">
+      <ul className="rows mb-10">
         {IPL_TEAMS.map(team => {
           const ownedByMe = myTeamIds.includes(team.id)
           const ownedByOpp = opponentTeamIds.includes(team.id)
@@ -339,7 +345,7 @@ export default function AuctionPage() {
               <TeamChip teamId={team.id} />
               <div className="flex-1 min-w-0">
                 <div className="text-sm font-medium truncate">{team.name}</div>
-                <div className="eyebrow">Base {team.basePrice} credits</div>
+                <div className="text-xs text-muted">Base price {team.basePrice}</div>
               </div>
               {ownedByMe ? <span className="tag-win">Yours</span>
                 : ownedByOpp ? <span className="tag-neutral">{opponent?.username}</span>
@@ -360,7 +366,7 @@ export default function AuctionPage() {
       {auctionLog.length > 0 && (
         <section aria-labelledby="log-heading">
           <SectionHeading id="log-heading">Auction log</SectionHeading>
-          <ol className="card divide-rows max-h-56 overflow-y-auto text-sm">
+          <ol className="rows max-h-56 overflow-y-auto text-sm">
             {auctionLog.map((log, i) => (
               <li key={i} className="flex gap-3 px-4 py-2">
                 <span className="score text-muted w-6 text-right">{auctionLog.length - i}</span>
@@ -379,7 +385,7 @@ export default function AuctionPage() {
               <div className="text-sm">
                 <div className="font-medium text-base">{getTeam(activeTeamId).name}</div>
                 <div className="text-ink-2">
-                  {highBid ? `Highest bid ${highBid.amount} (${iLead ? 'you' : highBid.username})` : `Base ${getTeam(activeTeamId).basePrice}, no bids yet`} · you have {myCredits} credits
+                  {highBid ? `Highest bid ${highBid.amount} (${iLead ? 'you' : highBid.username})` : `Base price ${getTeam(activeTeamId).basePrice}, no bids yet`}. You have {myCredits} credits.
                 </div>
                 {roundEndsAt && <div className="text-accent">{secondsLeft} seconds left</div>}
               </div>

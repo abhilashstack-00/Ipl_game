@@ -4,10 +4,11 @@ import { useAuth } from '../context/AuthContext'
 import { Wordmark, ThemeToggle } from './Header'
 import { Alert, Spinner } from './UI'
 
+// The order a game actually goes in, so the numbers mean something.
 const RULES = [
-  ['Auction', 'Both managers get 100 credits and bid on the ten IPL teams. Five teams each; once one squad is full, the rest go to the other at base price.'],
-  ['Home team', 'Each manager picks one team for free before the bidding starts.'],
-  ['Score', 'When two of your teams meet theirs: win 2 points, no result 1 point each, loss 0.'],
+  ['Pick a home team', 'You and your opponent each take one IPL team for free.'],
+  ['Bid for the rest', 'Each of you has 100 credits for the other eight teams, five teams each. You both see every bid.'],
+  ['Score all season', 'When one of your teams plays one of theirs, the real result decides it: a win is 2 points, no result 1 each.'],
 ]
 
 // "Try as guest": play straight away with a temporary account, no sign-up.
@@ -57,8 +58,8 @@ export default function AuthLayout({ title, children, footer }) {
       </div>
       <div className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-8 grid md:grid-cols-[1fr_minmax(0,26rem)] gap-10 md:gap-16 items-center">
         <section className="order-2 md:order-1" aria-labelledby="pitch-heading">
-          <p className="eyebrow mb-2">IPL 2026 · two players</p>
-          <h2 id="pitch-heading" className="display text-4xl sm:text-5xl max-w-md">Two managers. Ten teams. One season.</h2>
+          <h2 id="pitch-heading" className="display text-4xl sm:text-5xl max-w-md">Buy IPL teams at auction, then follow them all season.</h2>
+          <p className="text-ink-2 mt-3 max-w-md">A two-player game on the IPL 2026 season, with virtual credits only.</p>
           <ol className="mt-8 space-y-4 max-w-md">
             {RULES.map(([name, text], i) => (
               <li key={name} className="flex gap-4">

@@ -54,7 +54,7 @@ export default function RegisterPage() {
             onChange={e => setForm(p => ({ ...p, username: e.target.value }))}
             autoFocus
           />
-          <p id="username-hint" className="eyebrow mt-1.5">3 to 24 letters, numbers or underscores. Capitals count.</p>
+          <p id="username-hint" className="text-xs text-muted mt-1.5">3 to 24 letters, numbers or underscores. Capitals count.</p>
         </div>
         <div>
           <label className="label" htmlFor="password">Password</label>
@@ -67,7 +67,7 @@ export default function RegisterPage() {
             value={form.password}
             onChange={e => setForm(p => ({ ...p, password: e.target.value }))}
           />
-          <p id="password-hint" className="eyebrow mt-1.5">At least 8 characters.</p>
+          <p id="password-hint" className="text-xs text-muted mt-1.5">At least 8 characters.</p>
         </div>
         <div>
           <label className="label" htmlFor="confirm">Repeat password</label>

@@ -63,14 +63,15 @@ export default function MatchesPage() {
   }
 
   const list = (items) => (
-    <ul className="card divide-rows">
+    <ul className="rows">
       {items.map(m => <MatchRow key={m.id} match={m} myId={myId} opponentName={oppName} onPickSide={handlePick} picking={picking} />)}
     </ul>
   )
 
   return (
-    <div className="max-w-4xl mx-auto px-4 py-6 sm:py-8 fade-in">
-      <PageHeader eyebrow="IPL 2026" title="Fixtures">
+    <div className="max-w-4xl mx-auto px-4 py-6 sm:py-8">
+      <PageHeader title="Fixtures">
+        The IPL 2026 schedule. 
         {contestsLeft
           ? `${contestsLeft} contest${contestsLeft === 1 ? '' : 's'} still to play between your teams. `
           : 'No contests left to play. '}
@@ -99,19 +100,19 @@ export default function MatchesPage() {
         <div className="space-y-8">
           {upcoming.length > 0 && (
             <section aria-label="Upcoming">
-              <h2 className="eyebrow mb-2">Upcoming · {upcoming.length}</h2>
+              <SectionHeading aside={`${upcoming.length} match${upcoming.length === 1 ? '' : 'es'}`}>Upcoming</SectionHeading>
               {list(upcoming)}
             </section>
           )}
           {awaiting.length > 0 && (
             <section aria-label="Waiting for a result">
-              <h2 className="eyebrow mb-2">Waiting for a result · {awaiting.length}</h2>
+              <SectionHeading aside={`${awaiting.length} match${awaiting.length === 1 ? '' : 'es'}`}>Waiting for a result</SectionHeading>
               {list(awaiting)}
             </section>
           )}
           {played.length > 0 && (
             <section aria-label="Played">
-              <h2 className="eyebrow mb-2">Played · {played.length}</h2>
+              <SectionHeading aside={`${played.length} match${played.length === 1 ? '' : 'es'}`}>Played</SectionHeading>
               {list(played)}
             </section>
           )}

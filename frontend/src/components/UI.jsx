@@ -18,7 +18,7 @@ export function TeamChip({ teamId, size = 'md', className = '' }) {
   const t = getTeam(teamId)
   return (
     <span
-      className={`score inline-flex items-center justify-center ${size === 'sm' ? 'rounded-lg' : 'rounded-[10px]'} ${CHIP_SIZES[size]} ${className}`}
+      className={`font-body font-semibold tracking-tight inline-flex items-center justify-center ${size === 'sm' ? 'rounded-lg' : 'rounded-[10px]'} ${CHIP_SIZES[size]} ${className}`}
       style={{ background: t.bg, color: t.color, boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.22)' }}
       title={t.name}
       aria-label={t.name}
@@ -42,35 +42,51 @@ export function Avatar({ name, highlight = false, size = 'md' }) {
   )
 }
 
-// The "Your game" hero card: you on the left, your opponent on the right, the score between.
-export function ScoreStrip({ me, opponent, mine = 0, theirs = 0, className = '', label = 'Your game' }) {
-  const leading = mine > theirs ? 'You lead' : theirs > mine ? `${opponent?.username || 'Opponent'} leads` : 'All square'
+// A number on scoreboard plates, one plate per digit, like a manual cricket scoreboard.
+// minDigits pads with zeros (the clock reads 09). With flip, a digit that changes drops into place.
+export function Plates({ value, minDigits = 1, lit = false, flip = true, label, className = '' }) {
+  const text = String(Math.max(0, Number(value) || 0)).padStart(minDigits, '0')
+  return (
+    <span className={`plates ${className}`} role="img" aria-label={label ?? text}>
+      {[...text].map((d, i) => (
+        // Keyed by position and digit: only a digit that changed is re-mounted, so only it animates.
+        <span key={`${text.length - i}-${d}`} className={`plate ${flip ? 'plate-flip' : ''} ${lit ? 'plate-lit' : ''}`} aria-hidden="true">
+          <span>{d}</span>
+        </span>
+      ))}
+    </span>
+  )
+}
+
+// The score of your game: you on the left, your opponent on the right, the score on plates between.
+export function ScoreStrip({ me, opponent, mine = 0, theirs = 0, className = '' }) {
+  const them = opponent?.username || 'Your opponent'
+  const standing = mine > theirs ? `You lead by ${mine - theirs}` : theirs > mine ? `${them} leads by ${theirs - mine}` : 'All square'
   return (
     <section
-      className={`card px-5 py-4 sm:px-6 sm:py-5 ${className}`}
-      aria-label={`${label}. Score: you ${mine}, ${opponent?.username || 'opponent'} ${theirs}`}
+      className={`card px-5 py-5 sm:px-6 ${className}`}
+      aria-label={`Score: you ${mine}, ${them} ${theirs}. ${standing}.`}
     >
-      <div className="flex items-center justify-between gap-3 mb-3">
-        <span className="eyebrow">{label}</span>
-        <span className="eyebrow">{leading}</span>
-      </div>
       <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 sm:gap-6">
         <div className="flex items-center gap-3 min-w-0">
           <span className="hidden sm:inline-flex"><Avatar name={me?.username} highlight /></span>
           <div className="min-w-0">
             <div className="display text-lg sm:text-2xl truncate">{me?.username || '—'}</div>
-            <div className="eyebrow">You</div>
+            <div className="text-xs text-muted">You</div>
           </div>
         </div>
-        <div className="score flex items-center gap-2 sm:gap-3 text-4xl sm:text-5xl" aria-hidden="true">
-          <span className={mine >= theirs ? 'text-ink' : 'text-ink-2'}>{mine}</span>
-          <span className="text-muted text-2xl">–</span>
-          <span className={theirs > mine ? 'text-ink' : 'text-ink-2'}>{theirs}</span>
+        <div className="flex flex-col items-center gap-2" aria-hidden="true">
+          <div className="flex items-center gap-2 sm:gap-3 text-4xl sm:text-5xl">
+            <Plates value={mine} />
+            <span className="text-muted text-2xl">–</span>
+            <Plates value={theirs} />
+          </div>
+          <div className="text-xs text-ink-2">{standing}</div>
         </div>
         <div className="flex items-center justify-end gap-3 min-w-0 text-right">
           <div className="min-w-0">
             <div className="display text-lg sm:text-2xl truncate">{opponent?.username || 'Waiting…'}</div>
-            <div className="eyebrow">{opponent?.left ? 'Left the game' : 'Opponent'}</div>
+            {opponent?.left && <div className="text-xs text-muted">Left the game</div>}
           </div>
           <span className="hidden sm:inline-flex"><Avatar name={opponent?.username} /></span>
         </div>
@@ -83,11 +99,10 @@ export function ScoreStrip({ me, opponent, mine = 0, theirs = 0, className = '',
 // Layout and feedback
 // ---------------------------------------------------------------------------
 
-export function PageHeader({ eyebrow, title, children, actions }) {
+export function PageHeader({ title, children, actions }) {
   return (
     <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
       <div className="min-w-0">
-        {eyebrow && <div className="eyebrow mb-1">{eyebrow}</div>}
         <h1 className="display text-3xl sm:text-4xl">{title}</h1>
         {children && <p className="text-ink-2 mt-2 max-w-2xl">{children}</p>}
       </div>
@@ -159,9 +174,9 @@ export function EmptyState({ icon: Icon, title, children, action }) {
 export function Stat({ label, value, tone }) {
   const color = tone === 'win' ? 'text-win' : tone === 'loss' ? 'text-loss' : tone === 'draw' ? 'text-draw' : 'text-ink'
   return (
-    <div className="bg-inset rounded px-3 py-2.5">
-      <div className={`score text-2xl ${color}`}>{value}</div>
-      <div className="eyebrow mt-1">{label}</div>
+    <div>
+      <div className={`score text-3xl ${color}`}>{value}</div>
+      <div className="text-sm text-ink-2 mt-1">{label}</div>
     </div>
   )
 }
@@ -242,7 +257,7 @@ export function InviteCodeBox({ code }) {
   return (
     <div className="card flex items-center gap-3 px-4 py-3">
       <div className="flex-1 min-w-0">
-        <div className="eyebrow">Invite code</div>
+        <div className="text-xs text-muted">Invite code</div>
         <div className="score text-3xl tracking-[0.2em]">{code}</div>
       </div>
       <button className="btn-secondary btn-sm" onClick={copy} aria-label="Copy invite code">

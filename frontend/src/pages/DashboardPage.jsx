@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
-import { ArrowRight, CalendarDays, Home } from 'lucide-react'
+import { CalendarDays, Home } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useGame } from '../context/GameContext'
 import { TeamChip, ScoreStrip, Stat, EmptyState, SectionHeading, Alert } from '../components/UI'
@@ -49,7 +49,7 @@ export default function DashboardPage() {
   const teamRecord = (teamId) => {
     const played = all.filter(m => (m.team1 === teamId || m.team2 === teamId) && m.result && !m.result.isDraw)
     const w = played.filter(m => m.result.winner === teamId).length
-    return `${w}–${played.length - w}`
+    return `${w} won, ${played.length - w} lost`
   }
 
   let nextSides = null
@@ -61,7 +61,7 @@ export default function DashboardPage() {
   }
 
   return (
-    <div className="max-w-6xl mx-auto px-4 py-6 sm:py-8 fade-in">
+    <div className="max-w-6xl mx-auto px-4 py-6 sm:py-8">
       <ScoreStrip me={me} opponent={opponent} mine={score.me} theirs={score.them} className="mb-6" />
 
       {needChoice.length > 0 && (
@@ -83,9 +83,9 @@ export default function DashboardPage() {
       <div className="grid lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-6">
         <div className="space-y-6 min-w-0">
           {/* Next contest */}
-          <section className="card p-5" aria-labelledby="next-heading">
+          <section className="card p-5 sm:p-6" aria-labelledby="next-heading">
             <div className="flex items-center justify-between gap-3 mb-4">
-              <h2 id="next-heading" className="eyebrow">Next contest</h2>
+              <h2 id="next-heading" className="display text-xl">Next contest</h2>
               {next && <span className={matchState(next) === 'today' ? 'tag-accent' : 'tag-neutral'}>{matchState(next) === 'today' ? 'Today' : formatDate(next.date)}</span>}
             </div>
             {next ? (
@@ -103,22 +103,26 @@ export default function DashboardPage() {
                 <p className="text-sm text-muted mt-1">{next.venue}</p>
               </>
             ) : (
-              <EmptyState icon={CalendarDays} title={seasonOver ? 'No fixtures left this season' : 'No more contests scheduled'}>
+              <EmptyState
+                icon={CalendarDays}
+                title={seasonOver ? 'The season is over' : 'No more contests scheduled'}
+                action={<Link to="/game/matches" className="btn-secondary btn-sm">See all fixtures</Link>}
+              >
                 {seasonOver
                   ? 'Every match in the schedule has been played.'
                   : "None of the remaining fixtures put your teams against your opponent's."}
-                {awaitingCount > 0 && ` ${awaitingCount} contest${awaitingCount === 1 ? ' is' : 's are'} still waiting for an official result.`}
+                {awaitingCount > 0 && ` ${awaitingCount} contest${awaitingCount === 1 ? ' is' : 's are'} still waiting for an official result and will count as soon as it's in.`}
               </EmptyState>
             )}
           </section>
 
           {/* Upcoming */}
           <section aria-labelledby="upcoming-heading">
-            <SectionHeading id="upcoming-heading" aside={<Link to="/game/matches" className="inline-flex items-center gap-1 text-accent hover:underline">All fixtures<ArrowRight size={14} aria-hidden="true" /></Link>}>
+            <SectionHeading id="upcoming-heading" aside={<Link to="/game/matches" className="text-accent hover:underline">All fixtures</Link>}>
               Coming up
             </SectionHeading>
             {upcomingContests.length > 1 ? (
-              <ul className="card divide-rows">
+              <ul className="rows">
                 {upcomingContests.slice(1, 6).map(m => (
                   <MatchRow key={m.id} match={m} myId={myId} opponentName={oppName} onPickSide={handlePick} picking={picking} />
                 ))}
@@ -132,7 +136,7 @@ export default function DashboardPage() {
           <section aria-labelledby="recent-heading">
             <SectionHeading id="recent-heading">Recent results</SectionHeading>
             {recent.length ? (
-              <ul className="card divide-rows">
+              <ul className="rows">
                 {recent.map(m => <MatchRow key={m.id} match={m} myId={myId} opponentName={oppName} />)}
               </ul>
             ) : (
@@ -144,7 +148,7 @@ export default function DashboardPage() {
         <aside className="space-y-6 min-w-0">
           <section aria-labelledby="record-heading">
             <SectionHeading id="record-heading">Your record</SectionHeading>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-3 gap-4 border-y border-line py-4">
               <Stat label="Won" value={score.won} tone="win" />
               <Stat label="Lost" value={score.lost} tone="loss" />
               <Stat label="No result" value={score.drawn} tone="draw" />
@@ -153,7 +157,7 @@ export default function DashboardPage() {
 
           <section aria-labelledby="squad-heading">
             <SectionHeading id="squad-heading" aside={`${me?.credits ?? 0} credits left`}>Your squad</SectionHeading>
-            <ul className="card divide-rows">
+            <ul className="rows">
               {(me?.teams || []).map(t => (
                 <li key={t.teamId} className="flex items-center gap-3 px-4 py-2.5">
                   <TeamChip teamId={t.teamId} />
@@ -162,12 +166,9 @@ export default function DashboardPage() {
                       {getTeam(t.teamId).name}
                       {t.isHome && <Home size={13} className="text-muted flex-shrink-0" aria-label="Home team" />}
                     </div>
-                    <div className="eyebrow">{t.pricePaid ? `${t.pricePaid} credits` : 'Free'}{t.autoAssigned ? ' · base price' : ''}</div>
+                    <div className="text-xs text-muted">{t.isHome ? 'Home team, free' : t.autoAssigned ? `${t.pricePaid} credits, at base price` : `${t.pricePaid} credits`}</div>
                   </div>
-                  <div className="text-right">
-                    <div className="score text-lg">{teamRecord(t.teamId)}</div>
-                    <div className="eyebrow">W–L</div>
-                  </div>
+                  <div className="text-sm text-ink-2 text-right whitespace-nowrap">{teamRecord(t.teamId)}</div>
                 </li>
               ))}
               {!me?.teams?.length && <li className="px-4 py-6 text-sm text-muted text-center">No teams yet.</li>}

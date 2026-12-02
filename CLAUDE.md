@@ -121,6 +121,7 @@ Use a throwaway database: keep the Turso lines in `backend/.env` commented out, 
 - Commits and PRs carry no AI attribution (no `Co-Authored-By: Claude` or session links). The owner is the only author.
 - Keep diffs focused. Don't rewrite unrelated code or add dependencies without a reason.
 - Match the existing style: 2-space indent, single quotes. No semicolons in the frontend; semicolons in the backend.
+- Frontend design rules (2 Dec 2026, see `ROADMAP.md` "Design rules"): colours and fonts as approved; scoreboard plates (`Plates`) only for the bid, clock and score; one animation (a changed plate drops in); sentence case; no eyebrow labels, "·" strings, "→" or monospace; cards only for each page's main item, lists as `.rows`.
 - Frontend design: use the theme tokens, never raw hex. The exceptions are team colours in `iplData.js` and the glass and shine values defined in `index.css`.
   - Glass panels (`.card`/`.glass`) with soft corners.
   - Gradients and glows are allowed only as the faint page light (`--ambient`), the dark theme's gold shine on primary buttons and the logo, and soft shadows. The owner rejected stronger background colour, and turning yellow into gold.

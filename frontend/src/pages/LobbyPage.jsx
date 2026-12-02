@@ -158,8 +158,8 @@ export default function LobbyPage() {
   )
 
   return (
-    <div className="max-w-5xl mx-auto px-4 py-8 sm:py-12 fade-in">
-      <PageHeader eyebrow={`Signed in as ${user?.username}`} title={waitingForOpponent ? 'Waiting for your opponent' : 'Start a game'}>
+    <div className="max-w-5xl mx-auto px-4 py-8 sm:py-12">
+      <PageHeader title={waitingForOpponent ? 'Waiting for your opponent' : 'Start a game'}>
         {waitingForOpponent
           ? 'Send this code to your opponent. The auction starts as soon as they join.'
           : 'A game is you against one opponent for the whole IPL season: another player, a friend, or the computer.'}
@@ -253,34 +253,34 @@ export default function LobbyPage() {
             </button>
           </section>
 
-          <section className="card p-6 flex flex-col" aria-labelledby="create-heading">
-            <h2 id="create-heading" className="display text-2xl">Play a friend</h2>
-            <p className="text-sm text-ink-2 mt-2 mb-5 flex-1">You get an invite code to send to your friend.</p>
-            {createError && <Alert type="danger" className="mb-4">{createError}</Alert>}
-            <button className="btn-secondary w-full py-3" onClick={handleCreate} disabled={creating}>
-              {creating ? <Spinner size="sm" label="Creating game" /> : <><Plus size={18} aria-hidden="true" />Create game</>}
-            </button>
-          </section>
-
-          <section className="card p-6 flex flex-col" aria-labelledby="join-heading">
-            <h2 id="join-heading" className="display text-2xl">Join a game</h2>
-            <p className="text-sm text-ink-2 mt-2 mb-5 flex-1">Enter the 6-character code your friend sent you.</p>
-            {joinError && <Alert type="danger" className="mb-4">{joinError}</Alert>}
-            <form onSubmit={handleJoin} className="flex gap-2">
-              <label htmlFor="invite" className="sr-only">Invite code</label>
-              <input
-                id="invite"
-                className="input score text-xl tracking-[0.25em] uppercase flex-1 min-w-0"
-                placeholder="ABC234"
-                value={inviteInput}
-                onChange={e => setInviteInput(e.target.value.toUpperCase())}
-                maxLength={6}
-                autoComplete="off"
-              />
-              <button type="submit" className="btn-secondary px-5" disabled={joining}>
-                {joining ? <Spinner size="sm" label="Joining" /> : <><LogIn size={18} aria-hidden="true" />Join</>}
+          {/* Playing a friend is one flow (create, or join with their code), so it's one section, not two cards. */}
+          <section className="md:col-span-2 mt-4 pt-6 border-t border-line grid md:grid-cols-2 gap-x-4 gap-y-4" aria-labelledby="friend-heading">
+            <div>
+              <h2 id="friend-heading" className="display text-2xl">Play a friend</h2>
+              <p className="text-sm text-ink-2 mt-2 max-w-sm">Create a game and send your friend the invite code, or enter the code they sent you.</p>
+            </div>
+            <div className="space-y-3">
+              {createError && <Alert type="danger">{createError}</Alert>}
+              <button className="btn-secondary w-full py-3" onClick={handleCreate} disabled={creating}>
+                {creating ? <Spinner size="sm" label="Creating game" /> : <><Plus size={18} aria-hidden="true" />Create a game</>}
               </button>
-            </form>
+              {joinError && <Alert type="danger">{joinError}</Alert>}
+              <form onSubmit={handleJoin} className="flex gap-2">
+                <label htmlFor="invite" className="sr-only">Invite code from your friend</label>
+                <input
+                  id="invite"
+                  className="input score text-xl tracking-[0.25em] uppercase placeholder:normal-case placeholder:tracking-normal placeholder:text-base placeholder:font-body flex-1 min-w-0"
+                  placeholder="Friend's code"
+                  value={inviteInput}
+                  onChange={e => setInviteInput(e.target.value.toUpperCase())}
+                  maxLength={6}
+                  autoComplete="off"
+                />
+                <button type="submit" className="btn-secondary px-5" disabled={joining}>
+                  {joining ? <Spinner size="sm" label="Joining" /> : <><LogIn size={18} aria-hidden="true" />Join</>}
+                </button>
+              </form>
+            </div>
           </section>
         </div>
       )}
