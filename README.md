@@ -4,7 +4,7 @@ A two-player IPL strategy game. Two managers (you and another player found onlin
 
 Play it at **https://abhilashstack-00.github.io/Ipl_game/**
 
-The site has a light theme ("scorebook") and a dark theme ("floodlight"); switch with the sun/moon button in the header. No sign-up needed to look around: **Try as guest** on the login page gives you a temporary account for 24 hours.
+The site has a light theme ("Floodlit day") and a dark theme ("Night blue"); switch with the sun/moon button in the header. No sign-up needed to look around: **Try as guest** on the login page gives you a temporary account for 24 hours.
 
 ### Screenshots
 

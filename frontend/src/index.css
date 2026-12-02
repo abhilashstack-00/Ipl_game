@@ -7,73 +7,34 @@
   (e.g. bg-win/10). The theme is chosen in index.html before React loads and toggled
   by ThemeContext.
 
-  light = "scorebook": warm paper, black ink, deep cricket-ball red.
-  dark  = "floodlight": stadium at night, chalk-white text, scoreboard yellow with a gold shine.
+  light = "Floodlit day": cool bright white, navy ink, stadium-blue buttons, a sunset-orange accent,
+          lit by a warm glow from the top left and a blue one from the bottom right.
+  dark  = "Night blue": the same game after dark. Deep night blue, bright blue buttons, the same
+          sunset orange, with an orange glow top left and a blue one bottom right.
+  Chosen by the owner on 2 Dec 2026 from mockups (night-theme-options.png, outside the repo).
 
-  Glass look (Phase 5, approved mockup v5): cards, bars and buttons are frosted glass over a
-  page with a faint ambient light (--ambient). The light is only ever background: never behind
-  text without a glass panel in between. --radius is for controls, --radius-card for cards.
+  Glass look: cards, bars and buttons are frosted glass over a page with an ambient light
+  (--ambient). The light is only ever background: never behind text without a glass panel
+  in between. --radius is for controls, --radius-card for cards.
+  Contrast (checked): body text 7:1 or more, muted text 4.9:1 (light) and 6.5:1 (dark),
+  white on the blue buttons 9:1 (light) and 5.2:1 (dark).
 */
 :root,
 [data-theme='light'] {
-  --c-bg: 239 235 227;
-  --c-surface: 251 249 244;
-  --c-inset: 232 226 214;
-  --c-line: 216 210 194;
-  --c-line-strong: 28 27 25;
-  --c-ink: 28 27 25;
-  --c-ink-2: 74 71 63;
-  --c-muted: 104 100 91;
-  --c-primary: 138 44 31;
+  --c-bg: 238 241 248;
+  --c-surface: 250 251 254;
+  --c-inset: 226 231 242;
+  --c-line: 212 218 232;
+  --c-line-strong: 21 26 46;
+  --c-ink: 21 26 46;
+  --c-ink-2: 71 80 106;
+  --c-muted: 95 104 131;
+  --c-primary: 29 63 168;
   --c-on-primary: 255 255 255;
-  --c-accent: 138 44 31;
-  --c-win: 47 93 58;
-  --c-loss: 176 38 30;
-  --c-draw: 130 98 12;
-
-  --font-display: 'Source Serif 4', Georgia, serif;
-  --font-body: 'IBM Plex Sans', system-ui, sans-serif;
-  --font-score: 'Source Serif 4', Georgia, serif;
-  --display-weight: 600;
-  --display-case: none;
-  --display-tracking: -0.01em;
-  /* Scoreboard plates: dark tin plates with chalk-white numbers, the same object in both themes. */
-  --plate-bg: 34 32 29;
-  --plate-ink: 240 236 226;
-  --plate-lit: 242 179 61;
-  --radius: 12px;
-  --radius-card: 18px;
-
-  --ambient:
-    radial-gradient(560px 440px at 4% 8%, rgba(214, 140, 95, 0.16), transparent 70%),
-    radial-gradient(640px 500px at 98% 96%, rgba(110, 160, 200, 0.16), transparent 70%);
-  --glass: rgba(255, 255, 255, 0.55);
-  --glass-strong: rgba(255, 255, 255, 0.72);
-  --glass-solid: rgba(251, 249, 244, 0.94);
-  --glass-edge: rgba(255, 255, 255, 0.85);
-  --glass-hi: rgba(255, 255, 255, 0.9);
-  --glass-shadow: 0 10px 30px rgba(60, 45, 20, 0.10), 0 1px 2px rgba(60, 45, 20, 0.06);
-  --field: rgba(255, 255, 255, 0.7);
-  --primary-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0) 60%);
-  --primary-glow: 0 4px 12px rgba(138, 44, 31, 0.18);
-  color-scheme: light;
-}
-
-[data-theme='dark'] {
-  --c-bg: 12 15 20;
-  --c-surface: 22 26 32;
-  --c-inset: 8 10 14;
-  --c-line: 44 50 58;
-  --c-line-strong: 92 100 110;
-  --c-ink: 237 234 226;
-  --c-ink-2: 196 193 184;
-  --c-muted: 146 150 152;
-  --c-primary: 242 179 61;
-  --c-on-primary: 26 18 6;
-  --c-accent: 242 179 61;
-  --c-win: 127 203 138;
-  --c-loss: 226 115 94;
-  --c-draw: 229 196 107;
+  --c-accent: 194 65 12;
+  --c-win: 30 112 62;
+  --c-loss: 190 40 40;
+  --c-draw: 138 98 8;
 
   --font-display: 'Barlow Condensed', 'Arial Narrow', sans-serif;
   --font-body: 'IBM Plex Sans', system-ui, sans-serif;
@@ -81,25 +42,74 @@
   --display-weight: 600;
   --display-case: none;
   --display-tracking: 0.005em;
-  --plate-bg: 5 7 10;
-  --plate-ink: 237 234 226;
-  --plate-lit: 242 179 61;
+  /* Scoreboard plates: dark navy plates with chalk-white numbers, the same object in both themes. */
+  --plate-bg: 21 26 46;
+  --plate-ink: 240 243 250;
+  --plate-lit: 255 138 61;
   --radius: 12px;
   --radius-card: 18px;
 
   --ambient:
-    radial-gradient(520px 420px at 4% 8%, rgba(242, 179, 61, 0.055), transparent 70%),
-    radial-gradient(600px 480px at 98% 96%, rgba(64, 110, 220, 0.06), transparent 70%);
-  --glass: rgba(255, 255, 255, 0.055);
-  --glass-strong: rgba(255, 255, 255, 0.09);
-  --glass-solid: rgba(22, 26, 32, 0.94);
-  --glass-edge: rgba(255, 255, 255, 0.13);
-  --glass-hi: rgba(255, 214, 150, 0.12);
+    radial-gradient(640px 500px at 0% 0%, rgba(255, 196, 80, 0.30), transparent 65%),
+    radial-gradient(720px 560px at 100% 100%, rgba(90, 140, 255, 0.26), transparent 65%);
+  --glass: rgba(255, 255, 255, 0.62);
+  --glass-strong: rgba(255, 255, 255, 0.82);
+  --glass-solid: rgba(250, 251, 254, 0.95);
+  --glass-edge: rgba(255, 255, 255, 0.95);
+  --glass-hi: rgba(255, 255, 255, 1);
+  --glass-shadow: 0 14px 34px rgba(30, 50, 110, 0.12), 0 1px 2px rgba(30, 50, 110, 0.06);
+  --field: rgba(255, 255, 255, 0.78);
+  /* Edge of secondary buttons: a faint navy line, so a white button still shows on a white card. */
+  --control-edge: rgba(21, 26, 46, 0.16);
+  --primary-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0) 60%);
+  --primary-glow: 0 6px 16px rgba(29, 63, 168, 0.24);
+  --shine: linear-gradient(180deg, #e2621e 0%, #c2410c 100%);
+  color-scheme: light;
+}
+
+[data-theme='dark'] {
+  --c-bg: 11 16 32;
+  --c-surface: 20 27 46;
+  --c-inset: 6 10 22;
+  --c-line: 40 51 78;
+  --c-line-strong: 100 116 152;
+  --c-ink: 238 243 255;
+  --c-ink-2: 183 195 220;
+  --c-muted: 140 152 180;
+  --c-primary: 47 99 232;
+  --c-on-primary: 255 255 255;
+  --c-accent: 255 138 61;
+  --c-win: 110 214 140;
+  --c-loss: 248 125 105;
+  --c-draw: 236 200 100;
+
+  --font-display: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  --font-body: 'IBM Plex Sans', system-ui, sans-serif;
+  --font-score: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  --display-weight: 600;
+  --display-case: none;
+  --display-tracking: 0.005em;
+  --plate-bg: 5 8 20;
+  --plate-ink: 238 243 255;
+  --plate-lit: 255 138 61;
+  --radius: 12px;
+  --radius-card: 18px;
+
+  --ambient:
+    radial-gradient(620px 480px at 0% 0%, rgba(255, 150, 70, 0.17), transparent 65%),
+    radial-gradient(760px 560px at 100% 100%, rgba(60, 110, 255, 0.28), transparent 65%);
+  --glass: rgba(120, 150, 220, 0.08);
+  --glass-strong: rgba(130, 160, 230, 0.14);
+  --glass-solid: rgba(20, 27, 46, 0.95);
+  --glass-edge: rgba(150, 180, 255, 0.18);
+  --glass-hi: rgba(180, 205, 255, 0.18);
   --glass-shadow: 0 14px 40px rgba(0, 0, 0, 0.45);
-  --field: rgba(255, 255, 255, 0.06);
-  /* The gold shine: brighter at the top, deeper at the bottom, like polished metal. */
-  --primary-sheen: linear-gradient(180deg, #f7c460 0%, #f2b33d 55%, #e8a733 100%);
-  --primary-glow: 0 4px 12px rgba(242, 179, 61, 0.14);
+  --field: rgba(130, 160, 230, 0.08);
+  --control-edge: rgba(150, 180, 255, 0.18);
+  /* A light sheen on the blue buttons: a little brighter at the top. */
+  --primary-sheen: linear-gradient(180deg, #4677f5 0%, #2f63e8 55%, #2a5ad8 100%);
+  --primary-glow: 0 6px 18px rgba(47, 99, 232, 0.40);
+  --shine: linear-gradient(180deg, #ffb07a 0%, #ff8a3d 60%, #f2742a 100%);
   color-scheme: dark;
 }
 
@@ -147,6 +157,10 @@
     box-shadow: inset 0 1px 0 var(--glass-hi), var(--glass-shadow);
     -webkit-backdrop-filter: blur(20px) saturate(160%);
     backdrop-filter: blur(20px) saturate(160%);
+    /* Its own compositing layer. Without it, Chrome and Edge sometimes redraw only a strip of a
+       blurred panel when something inside it changes, leaving a lighter column with the button's
+       glow showing through. No glass element has position: fixed children, so this is safe. */
+    transform: translateZ(0);
   }
   .card { @apply rounded-card; }
   .card-solid { background: var(--glass-solid); }
@@ -165,7 +179,7 @@
   .btn-secondary {
     @apply btn text-ink;
     background: var(--glass-strong);
-    border: 1px solid var(--glass-edge);
+    border: 1px solid var(--control-edge);
     box-shadow: inset 0 1px 0 var(--glass-hi);
   }
   .btn-secondary:hover:not(:disabled) { filter: brightness(1.08); }
@@ -181,9 +195,9 @@
   }
   .label { @apply block text-sm font-medium text-ink-2 mb-1.5; }
 
-  /* "Arena" in the logo: plain accent, with the gold shine in the dark theme. */
-  [data-theme='dark'] .shine-text {
-    background-image: linear-gradient(180deg, #f8cc72 0%, #f2b33d 60%, #e5a532 100%);
+  /* "Arena" in the logo: the sunset orange, with a slight shine. */
+  .shine-text {
+    background-image: var(--shine);
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;
