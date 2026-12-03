@@ -78,7 +78,7 @@ export default function AuctionPage() {
       const receiver = session.players.find(p => p.teams?.some(t => t.autoAssigned))
       if (receiver) {
         const n = receiver.teams.filter(t => t.autoAssigned).length
-        addNotification(`A squad is full, so the last ${n} team${n === 1 ? '' : 's'} went to ${receiver.id === user?.id ? 'you' : receiver.username} at base price`, 'info')
+        addNotification(`A squad is full, so the last ${n} team${n === 1 ? '' : 's'} went to ${receiver.id === user?.id ? 'you' : receiver.username} at guide price`, 'info')
       } else {
         addNotification('Auction complete. Start the season when you are ready.', 'success')
       }
@@ -114,7 +114,7 @@ export default function AuctionPage() {
   const bothPlayersReady = session.players?.length === 2
   const auctionComplete = auction?.status === 'completed' || (myPlayer?.teams?.length >= MAX_TEAMS && (opponent?.teams?.length >= MAX_TEAMS))
   const isRunning = auction?.status === 'running' && !!activeTeamId
-  // Set when one squad filled up first and the server handed the rest out at base price.
+  // Set when one squad filled up first and the server handed the rest out at guide price (basePrice).
   const autoReceiver = session.players?.find(p => p.teams?.some(t => t.autoAssigned))
   const autoTeams = autoReceiver?.teams?.filter(t => t.autoAssigned) || []
   const fullPlayer = autoReceiver && session.players?.find(p => p.id !== autoReceiver.id)
@@ -180,7 +180,7 @@ export default function AuctionPage() {
     } finally { setLoading('') }
   }
 
-  // One-tap amounts: small raises over the highest bid, or around base price to open.
+  // One-tap amounts: small raises over the highest bid, or around the guide price to open.
   const base = activeTeamId ? getTeam(activeTeamId).basePrice : 0
   const quickBids = activeTeamId
     ? [...new Set(highBid ? [minBid, minBid + 1, minBid + 4] : [Math.max(1, base - 5), base, base + 5])]
@@ -207,7 +207,7 @@ export default function AuctionPage() {
                 : 'Pick one team for free before the bidding starts. First come, first served: a team your opponent already took is off the table.')
           : lastChance
             ? 'These teams got no bids the first time round. This is their last chance; anything still unsold stays unsold.'
-            : `Teams come up one at a time and you both see every bid. Beat the highest bid to take the lead; each new bid gives the other side ${auction?.extensionSeconds || 10} seconds to answer. Pass to drop out. When the clock runs out, the highest bid wins.`}
+            : `Teams come up one at a time and you both see every bid. Beat the highest bid to take the lead; each new bid gives the other side ${auction?.extensionSeconds || 10} seconds to answer. Pass to drop out. When the clock runs out, the highest bid wins. A guide price is a rough value, not a minimum.`}
       </PageHeader>
 
       {!bothPlayersReady && <div className="max-w-md mb-8"><InviteCodeBox code={session.session.inviteCode} /></div>}
@@ -218,7 +218,7 @@ export default function AuctionPage() {
             {fullPlayer?.id === user?.id ? 'Your' : `${fullPlayer?.username}'s`} squad filled up first, so bidding ended early.
           </div>
           <p className="text-ink-2 mt-1">
-            The remaining {autoTeams.length === 1 ? 'team went' : `${autoTeams.length} teams went`} to {autoReceiver.id === user?.id ? 'you' : autoReceiver.username} at base price:{' '}
+            The remaining {autoTeams.length === 1 ? 'team went' : `${autoTeams.length} teams went`} to {autoReceiver.id === user?.id ? 'you' : autoReceiver.username} at guide price:{' '}
             {autoTeams.map(t => `${getTeam(t.teamId).short} (${t.pricePaid})`).join(', ')}.
           </p>
         </Alert>
@@ -233,7 +233,7 @@ export default function AuctionPage() {
               <div className="display text-2xl sm:text-3xl">{getTeam(activeTeamId).name}</div>
               <p className="text-sm text-ink-2 flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-accent flex-shrink-0" aria-hidden="true" />
-                {lastChance ? 'Last chance' : 'Up now'}, base price {getTeam(activeTeamId).basePrice} credits
+                {lastChance ? 'Last chance' : 'Up now'}, guide price {getTeam(activeTeamId).basePrice} credits
               </p>
             </div>
           </div>
@@ -345,7 +345,7 @@ export default function AuctionPage() {
               <TeamChip teamId={team.id} />
               <div className="flex-1 min-w-0">
                 <div className="text-sm font-medium truncate">{team.name}</div>
-                <div className="text-xs text-muted">Base price {team.basePrice}</div>
+                <div className="text-xs text-muted">Guide price {team.basePrice}</div>
               </div>
               {ownedByMe ? <span className="tag-win">Yours</span>
                 : ownedByOpp ? <span className="tag-neutral">{opponent?.username}</span>
@@ -385,7 +385,7 @@ export default function AuctionPage() {
               <div className="text-sm">
                 <div className="font-medium text-base">{getTeam(activeTeamId).name}</div>
                 <div className="text-ink-2">
-                  {highBid ? `Highest bid ${highBid.amount} (${iLead ? 'you' : highBid.username})` : `Base price ${getTeam(activeTeamId).basePrice}, no bids yet`}. You have {myCredits} credits.
+                  {highBid ? `Highest bid ${highBid.amount} (${iLead ? 'you' : highBid.username})` : `Guide price ${getTeam(activeTeamId).basePrice}, no bids yet`}. You have {myCredits} credits.
                 </div>
                 {roundEndsAt && <div className="text-accent">{secondsLeft} seconds left</div>}
               </div>

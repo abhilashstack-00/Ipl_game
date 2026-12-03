@@ -76,11 +76,12 @@ Earlier documents and commit `5420032` use older numbers: "Phase 5" there means 
 - [x] Extra: short pages no longer show a differently coloured strip below the content; on phones, notifications sit at the top (newest only) instead of over the bid buttons
 - [x] New colours (2 Dec 2026), because the old ones felt too dull: light theme "Floodlit day" (cool white, navy, stadium blue, sunset orange) and dark theme "Night blue" (deep night blue, bright blue buttons, the same orange). Barlow Condensed headings in both themes; white secondary buttons get a faint edge so they show on white cards
 - [x] Fix: in Chrome and Edge a lighter vertical strip could appear inside a glass card (a redraw glitch with the blur); each glass panel now gets its own layer
+- [x] From a live check (3 Dec 2026): "base price" renamed "guide price" for players, since bids can go below it; the API lets browsers remember its CORS answer for 2 hours, so the lobby's polling no longer sends two requests each time
 - [x] "Try as guest" instead of a shared demo account: each reviewer gets their own temporary account (random name, no password, 24 hours, 10 per hour per IP); expired guests leave their games the same way "Leave game" works. Guests are left out of the Phase 5 leaderboard
 - [x] Auction screen relies on live updates and checks in every 5 s instead of every second (4x fewer requests; a bid reached the other player in 26 ms, the next team appears within 1 s of the clock running out)
 
 ## Phase 5: Season picks and the global rank  `[ ]`
-- [ ] Pick 4 teams within 60 credits (base prices); weekly captain scores double
+- [ ] Pick 4 teams within 60 credits (guide prices); weekly captain scores double
 - [ ] Underdog bonus (+1 for a win by a team owned by under 20% of players, ownership frozen at lock)
 - [ ] One transfer a week; changes lock at 00:00 UTC on match day
 - [ ] Scoring on the server from trusted results only, applied lazily, never twice (unique per entry and match)

@@ -34,7 +34,7 @@ Taken from a local demo game (the 2026 season, results from the built-in schedul
    - The round ends when the clock runs out, or straight away once everyone but the highest bidder has passed.
    - The computer has a limit you can't see. It opens low, answers your raises instantly, and drops out once the price passes its limit.
    - A team nobody bids on is skipped, then gets **one last chance** after the other teams.
-   - **As soon as one player has 5 teams, bidding ends.** Every unsold team goes to the other player at its base price. If they can't afford it all, their credits stop at 0.
+   - **As soon as one player has 5 teams, bidding ends.** Every unsold team goes to the other player at its guide price. If they can't afford it all, their credits stop at 0.
 4. **Start the season.** Click **Start the season** once the auction is complete.
 5. **Score.** Whenever one of your teams plays one of your opponent's teams (a *contest*), the real result decides the points. Results come in automatically; nobody enters them by hand except the site admin as a fallback.
 6. **Leaving.** Leave a season early and your teams stay in play, so your friend keeps their game and keeps scoring. Leaving before the season starts, or leaving a game against the computer, ends that game.
@@ -47,7 +47,9 @@ Taken from a local demo game (the 2026 season, results from the built-in schedul
 
 **When you own both teams in a match:** pick which side you play (the **Play as** buttons on the Dashboard or Fixtures page) before match day. Your opponent gets the other side. If no side is picked by match day, the match doesn't score. The computer, and a player who has left, always pick the stronger team.
 
-**Base prices**
+**Guide prices**
+
+Each team has a guide price: a rough value, not a minimum bid. Bids can go below or above it. It's what a team costs when it's handed out at the end, and the computer uses it to judge what a team is worth.
 
 | Team | Credits |
 |---|---|

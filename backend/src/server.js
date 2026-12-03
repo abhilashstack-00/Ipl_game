@@ -39,6 +39,12 @@ const corsOptions = {
   methods: ['GET', 'POST'],
   // Auth uses a Bearer header, not cookies, so credentialed CORS is unnecessary.
   credentials: false,
+  // The site (GitHub Pages) and the API (Render) are on different domains, and the Authorization
+  // header makes the browser ask permission (an OPTIONS "preflight") before each request. Let it
+  // remember the answer for 2 hours (Chrome's maximum) instead of asking again every time, which
+  // halves the lobby's requests. This only skips the repeat question: the origin check above and
+  // the JWT check on every route still run on every request.
+  maxAge: 7200,
 };
 
 const io = new Server(server, {

@@ -87,7 +87,7 @@ export default function HeadToHeadPage() {
                       {getTeam(t.teamId).name}
                       {t.isHome && <Home size={13} className="text-muted flex-shrink-0" aria-label="Home team" />}
                     </div>
-                    <div className="text-xs text-muted">{t.isHome ? 'Home team, free' : t.autoAssigned ? `${t.pricePaid} credits, at base price` : `${t.pricePaid} credits`}</div>
+                    <div className="text-xs text-muted">{t.isHome ? 'Home team, free' : t.autoAssigned ? `${t.pricePaid} credits, at guide price` : `${t.pricePaid} credits`}</div>
                   </div>
                   <div className="text-sm text-ink-2 text-right whitespace-nowrap">{teamRecord(t.teamId)}</div>
                 </li>

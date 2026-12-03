@@ -8,7 +8,7 @@ import { InviteCodeBox, Alert, Spinner, PageHeader, SectionHeading, GuestNotice 
 const STEPS = [
   ['Start a game', 'Find an opponent online, play the computer, or send an invite code to a friend.'],
   ['Pick a home team', 'Each of you takes one team for free. First come, first served.'],
-  ['Auction', 'The other teams come up one at a time and you both see every bid. Beat the highest bid to take the lead; each new bid gives the other side 10 seconds to answer. Pass to drop out. 100 credits, five teams each. Teams nobody bid on get one more chance at the end, and once one of you has five, the rest go to the other at base price.'],
+  ['Auction', 'The other teams come up one at a time and you both see every bid. Beat the highest bid to take the lead; each new bid gives the other side 10 seconds to answer. Pass to drop out. 100 credits, five teams each. Each team has a guide price, a rough value rather than a minimum: bids can go lower or higher. Teams nobody bid on get one more chance at the end, and once one of you has five, the rest go to the other at guide price.'],
   ['Play the season', 'Points come from the real IPL results whenever your teams play theirs.'],
 ]
 
