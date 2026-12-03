@@ -3,8 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Strategy Arena</title>
-    <meta name="description" content="A two-player IPL strategy game: auction teams, then score from real match results." />
+    <title>IPL Strategy Arena: bid for IPL teams, score from real matches</title>
+    <meta name="description" content="A free two-player IPL strategy game. Bid for IPL teams in a live auction against another player, a friend or the computer, then score points from real IPL match results. Play as a guest, no sign-up. Virtual credits only." />
+    <link rel="canonical" href="https://abhilashstack-00.github.io/Ipl_game/" />
     <!-- Link preview card for LinkedIn, WhatsApp, X and Slack. These sites need full URLs.
          The image is frontend/public/og.png, made from docs/og-card.html. -->
     <meta property="og:type" content="website" />
@@ -35,12 +36,19 @@
     <style>
       html[data-theme='light'] { background: #EEF1F8; color: #151A2E; }
       html[data-theme='dark'] { background: #0B1020; color: #EEF3FF; }
-      .boot { min-height: 100vh; display: grid; place-items: center; font-family: 'IBM Plex Sans', system-ui, sans-serif; font-size: 15px; opacity: .7; }
+      .boot { min-height: 100vh; display: grid; place-content: center; gap: 6px; padding: 24px; text-align: center; font-family: 'IBM Plex Sans', system-ui, sans-serif; font-size: 15px; opacity: .7; }
+      .boot h1 { margin: 0; font-size: 20px; font-weight: 600; }
+      .boot p { margin: 0; }
     </style>
   </head>
   <body>
+    <!-- Shown until the app loads. Real text, so crawlers that don't run JavaScript still see what the game is. -->
     <div id="root">
-      <div class="boot">Loading Strategy Arena…</div>
+      <div class="boot">
+        <h1>IPL Strategy Arena</h1>
+        <p>A two-player IPL team auction game. Bid for teams, then score from real match results.</p>
+        <p>Loading…</p>
+      </div>
     </div>
     <noscript>Strategy Arena needs JavaScript turned on.</noscript>
     <script type="module" src="/src/main.jsx"></script>

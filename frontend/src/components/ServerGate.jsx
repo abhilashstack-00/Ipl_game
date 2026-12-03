@@ -6,12 +6,19 @@ import { Wordmark, ThemeToggle } from './Header'
 // Render's free tier puts the backend to sleep when nobody is playing; the first request then
 // takes 30-60 s. Wait for /api/health before loading the app, and explain the wait if it's slow.
 // This also stops a slow cold start from looking like an expired login.
+// Logged-out visitors (and search engines) get the login page straight away instead, with a small
+// note while the server wakes: that page needs no server to show, and Google indexes what it renders.
 const SHOW_AFTER_MS = 1500
 const GIVE_UP_HINT_S = 90
+
+function hasSavedLogin() {
+  try { return Boolean(localStorage.getItem('ipl_token')) } catch { return false }
+}
 
 export default function ServerGate({ children }) {
   const [state, setState] = useState('checking') // checking | waking | ready
   const [elapsed, setElapsed] = useState(0)
+  const [showAppNow] = useState(() => !hasSavedLogin())
 
   useEffect(() => {
     let cancelled = false
@@ -35,7 +42,22 @@ export default function ServerGate({ children }) {
     return () => { cancelled = true; clearTimeout(slow); clearInterval(tick) }
   }, [])
 
-  if (state === 'ready') return children
+  // Always the same fragment around children, so the app isn't remounted when the server answers.
+  if (state === 'ready' || showAppNow) {
+    return (
+      <>
+        {children}
+        {state === 'waking' && <div aria-hidden="true" className="h-24" />}
+        {state === 'waking' && (
+          // Bottom left: clear of the login form on desktop, and of toasts (bottom right on desktop, top on phones).
+          <div className="card card-solid fixed z-50 bottom-4 inset-x-4 sm:inset-x-auto sm:left-4 sm:max-w-sm px-4 py-3 flex items-center gap-3 text-sm text-ink-2">
+            <span className="text-accent"><Spinner size="sm" label="Starting the server" /></span>
+            <span>Waking up the game server ({elapsed}s). Logging in can take up to a minute the first time.</span>
+          </div>
+        )}
+      </>
+    )
+  }
   if (state === 'checking') return null
 
   return (
