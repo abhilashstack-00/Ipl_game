@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { CalendarDays } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useGame } from '../context/GameContext'
-import { PageHeader, EmptyState } from '../components/UI'
+import { PageHeader, SectionHeading, EmptyState } from '../components/UI'
 import { MatchRow } from '../components/MatchBits'
 import { getTeam } from '../utils/iplData'
 import { counts, matchState } from '../utils/matches'
@@ -71,7 +71,7 @@ export default function MatchesPage() {
   return (
     <div className="max-w-4xl mx-auto px-4 py-6 sm:py-8">
       <PageHeader title="Fixtures">
-        The IPL 2026 schedule. 
+        The IPL 2026 schedule.{' '}
         {contestsLeft
           ? `${contestsLeft} contest${contestsLeft === 1 ? '' : 's'} still to play between your teams. `
           : 'No contests left to play. '}

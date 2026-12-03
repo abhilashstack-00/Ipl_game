@@ -9,7 +9,7 @@ import { getTeam } from '../utils/iplData'
 
 const CHIP_SIZES = {
   sm: 'h-6 min-w-[2.5rem] px-1.5 text-[13px]',
-  md: 'h-8 min-w-[3rem] px-2 text-base',
+  md: 'h-8 min-w-[3rem] px-1 text-base', // px-1 lets four letters (PBKS) fit the same 3rem as the rest
   lg: 'h-14 min-w-[4.5rem] px-3 text-2xl',
 }
 

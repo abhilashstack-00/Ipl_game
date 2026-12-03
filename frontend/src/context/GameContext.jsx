@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react'
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react'
 import { api, getSocket, disconnectSocket } from '../utils/api'
 import { useAuth } from './AuthContext'
 
@@ -13,9 +13,11 @@ export function GameProvider({ children }) {
   const [loading, setLoading] = useState(false)
   const [auctionLog, setAuctionLog] = useState([])
   const [notifications, setNotifications] = useState([])
+  // A counter, not Date.now(): two toasts in the same millisecond would share an id and one would get stuck.
+  const nextNotificationId = useRef(0)
 
   const addNotification = useCallback((msg, type = 'info') => {
-    const id = Date.now()
+    const id = ++nextNotificationId.current
     setNotifications(prev => [...prev.slice(-(MAX_NOTIFICATIONS - 1)), { id, msg, type }])
     setTimeout(() => setNotifications(prev => prev.filter(n => n.id !== id)), NOTIFICATION_TTL_MS)
   }, [])

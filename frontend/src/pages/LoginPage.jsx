@@ -27,7 +27,7 @@ export default function LoginPage() {
       }
     } catch (err) {
       setError(err.response?.data?.error === 'Invalid credentials'
-        ? "That username and password don't match. Accounts are reset when the server restarts, so you may need to register again."
+        ? "That username and password don't match. Check the spelling; capitals count."
         : err.response?.data?.error || "Couldn't log in. Try again.")
     } finally {
       setLoading(false)

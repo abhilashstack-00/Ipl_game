@@ -86,7 +86,7 @@ export function MatchRow({ match, myId, opponentName, onPickSide, picking, showD
   return (
     <li className={`grid grid-cols-[auto_minmax(0,1fr)] sm:grid-cols-[5.5rem_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-4 py-3 ${counted ? '' : 'opacity-70'}`}>
       {showDate && (
-        <div className="text-xs text-muted sm:text-sm leading-tight w-16 sm:w-auto">
+        <div className="text-xs text-muted sm:text-sm leading-tight w-[4.5rem] whitespace-nowrap sm:w-auto">
           {formatDate(match.date)}
         </div>
       )}

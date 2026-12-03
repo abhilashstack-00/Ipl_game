@@ -83,11 +83,10 @@ export function TabBar() {
   if (items.length < 2) return null
   return (
     <nav aria-label="Main" className="glass md:hidden fixed bottom-3 inset-x-3 z-40 rounded-card flex justify-around px-1.5 py-1.5">
-      {items.map(({ to, label, short, icon: Icon }) => (
+      {items.map(({ to, short, icon: Icon }) => (
         <NavLink
           key={to}
           to={to}
-          aria-label={label}
           className={({ isActive }) => `flex-1 flex flex-col items-center gap-0.5 py-1.5 rounded-[12px] text-[11px] transition-colors ${
             isActive ? 'text-ink font-medium bg-[var(--glass-strong)]' : 'text-muted'
           }`}
