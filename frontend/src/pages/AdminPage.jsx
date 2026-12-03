@@ -5,12 +5,13 @@ import { useGame } from '../context/GameContext'
 import { api } from '../utils/api'
 import { TeamChip, Modal, Alert, Spinner, PageHeader, SectionHeading, EmptyState } from '../components/UI'
 import { getTeam } from '../utils/iplData'
-import { formatDate } from '../utils/matches'
+import { formatDate, stageLabel } from '../utils/matches'
 
 // Admin-only page (the server enforces the role on every request; the checks here only decide what to show).
 // Official results are global, so the admin does not need to be in a game to use this page.
 
 const SOURCE_LABELS = { schedule: 'Schedule', 'live-feed': 'Live feed', admin: 'Admin' }
+const STAGE_OPTIONS = [['qualifier1', 'Qualifier 1'], ['eliminator', 'Eliminator'], ['qualifier2', 'Qualifier 2'], ['final', 'Final']]
 
 function ago(ts) {
   if (!ts) return 'never'
@@ -44,7 +45,10 @@ function LiveFeedStatus({ live }) {
 function Row({ match, today, children }) {
   return (
     <li className="grid grid-cols-[minmax(0,1fr)] sm:grid-cols-[6rem_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-4 py-3">
-      <div className="text-sm text-muted">{match.date === today ? <span className="tag-accent">Today</span> : formatDate(match.date)}</div>
+      <div className="text-sm text-muted">
+        {match.date === today ? <span className="tag-accent">Today</span> : formatDate(match.date)}
+        {stageLabel(match) && <div className="text-xs text-accent font-medium mt-0.5">{stageLabel(match)}</div>}
+      </div>
       <div className="flex items-center gap-2 min-w-0">
         <TeamChip teamId={match.team1} />
         <span className="text-xs text-muted">v</span>
@@ -58,11 +62,13 @@ function Row({ match, today, children }) {
 
 export default function AdminPage() {
   const { user } = useAuth()
-  const { adminSetMatchResult, addNotification } = useGame()
+  const { adminSetMatchResult, adminSetMatchInfo, addNotification } = useGame()
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
-  const [pending, setPending] = useState(null) // { match, winnerTeamId, isDraw }
+  // What the admin is about to save, confirmed in a dialog first:
+  // { kind: 'result', match, winnerTeamId, isDraw } | { kind: 'toss', match, teamId } | { kind: 'stage', match, stage }
+  const [pending, setPending] = useState(null)
   const [saving, setSaving] = useState(false)
   const [showAllDecided, setShowAllDecided] = useState(false)
   const [showAllUpcoming, setShowAllUpcoming] = useState(false)
@@ -94,12 +100,20 @@ export default function AdminPage() {
     if (!pending) return
     setSaving(true)
     try {
-      await adminSetMatchResult(pending.match.id, pending.winnerTeamId, pending.isDraw)
-      addNotification('Official result saved', 'success')
+      if (pending.kind === 'toss') {
+        await adminSetMatchInfo(pending.match.id, { tossWinnerTeamId: pending.teamId })
+        addNotification('Toss saved', 'success')
+      } else if (pending.kind === 'stage') {
+        await adminSetMatchInfo(pending.match.id, { stage: pending.stage })
+        addNotification('Stage saved', 'success')
+      } else {
+        await adminSetMatchResult(pending.match.id, pending.winnerTeamId, pending.isDraw)
+        addNotification('Official result saved', 'success')
+      }
       setPending(null)
       await load()
     } catch (err) {
-      addNotification(err.response?.data?.error || "Couldn't save the result", 'danger')
+      addNotification(err.response?.data?.error || "Couldn't save it", 'danger')
     } finally {
       setSaving(false)
     }
@@ -112,6 +126,8 @@ export default function AdminPage() {
   const upcoming = matches.filter(m => m.status === 'upcoming')
   const decidedShown = showAllDecided ? decided : decided.slice(0, 8)
   const upcomingShown = showAllUpcoming ? upcoming : upcoming.slice(0, 5)
+  // Played (or today's) matches with no toss on record. Only matters while toss points are on.
+  const needsToss = data?.tossPoints ? matches.filter(m => m.date && m.date <= today && !m.tossWinner).slice(-10).reverse() : []
 
   return (
     <div className="max-w-5xl mx-auto px-4 py-6 sm:py-8">
@@ -143,13 +159,13 @@ export default function AdminPage() {
               <ul className="card divide-rows">
                 {needsResult.map(match => (
                   <Row key={match.id} match={match} today={today}>
-                    <button className="btn-secondary btn-sm" onClick={() => setPending({ match, winnerTeamId: match.team1, isDraw: false })} aria-label={`Record ${getTeam(match.team1).name} as the winner`}>
+                    <button className="btn-secondary btn-sm" onClick={() => setPending({ kind: 'result', match, winnerTeamId: match.team1, isDraw: false })} aria-label={`Record ${getTeam(match.team1).name} as the winner`}>
                       {getTeam(match.team1).short} won
                     </button>
-                    <button className="btn-ghost btn-sm" onClick={() => setPending({ match, winnerTeamId: null, isDraw: true })} aria-label="Record a tie or no result">
+                    <button className="btn-ghost btn-sm" onClick={() => setPending({ kind: 'result', match, winnerTeamId: null, isDraw: true })} aria-label="Record a tie or no result">
                       No result
                     </button>
-                    <button className="btn-secondary btn-sm" onClick={() => setPending({ match, winnerTeamId: match.team2, isDraw: false })} aria-label={`Record ${getTeam(match.team2).name} as the winner`}>
+                    <button className="btn-secondary btn-sm" onClick={() => setPending({ kind: 'result', match, winnerTeamId: match.team2, isDraw: false })} aria-label={`Record ${getTeam(match.team2).name} as the winner`}>
                       {getTeam(match.team2).short} won
                     </button>
                   </Row>
@@ -157,6 +173,24 @@ export default function AdminPage() {
               </ul>
             )}
           </section>
+
+          {needsToss.length > 0 && (
+            <section aria-labelledby="toss-heading">
+              <SectionHeading id="toss-heading" aside={`${needsToss.length}`}>Needs a toss</SectionHeading>
+              <p className="text-sm text-ink-2 mb-3">The live feed didn't report who won the toss. Each toss is worth 1 point to whoever plays that team.</p>
+              <ul className="card divide-rows">
+                {needsToss.map(match => (
+                  <Row key={match.id} match={match} today={today}>
+                    {[match.team1, match.team2].map(teamId => (
+                      <button key={teamId} className="btn-secondary btn-sm" onClick={() => setPending({ kind: 'toss', match, teamId })} aria-label={`Record ${getTeam(teamId).name} as the toss winner`}>
+                        {getTeam(teamId).short} won the toss
+                      </button>
+                    ))}
+                  </Row>
+                ))}
+              </ul>
+            </section>
+          )}
 
           <section aria-labelledby="decided-heading">
             <SectionHeading id="decided-heading" aside={`${decided.length}`}>Already decided</SectionHeading>
@@ -191,7 +225,22 @@ export default function AdminPage() {
                 <ul className="card divide-rows">
                   {upcomingShown.map(match => (
                     <Row key={match.id} match={match} today={today}>
-                      <span className="text-xs text-muted">Not played yet</span>
+                      {match.stageSource === 'default' ? (
+                        <label className="flex items-center gap-2 text-xs text-muted">
+                          <span>Stage</span>
+                          <select
+                            className="input py-1 px-2 text-xs w-auto"
+                            value=""
+                            onChange={e => e.target.value && setPending({ kind: 'stage', match, stage: e.target.value })}
+                            aria-label={`Set the stage of ${getTeam(match.team1).short} v ${getTeam(match.team2).short}`}
+                          >
+                            <option value="">League match</option>
+                            {STAGE_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                          </select>
+                        </label>
+                      ) : (
+                        <span className="text-xs text-muted">Not played yet</span>
+                      )}
                     </Row>
                   ))}
                 </ul>
@@ -231,6 +280,18 @@ export default function AdminPage() {
               )}
               <div className="px-4 py-3">
                 <div className="flex justify-between gap-4">
+                  <dt className="text-ink-2">Toss points</dt>
+                  <dd className="text-right">{data.tossPoints ? 'On' : 'Off'}</dd>
+                </div>
+                <p className="text-xs text-muted mt-1">
+                  {data.live?.tossCheck
+                    ? `Last feed check: ${data.live.tossCheck.withToss} of ${data.live.tossCheck.currentMatches} current matches (any series) said who won the toss${data.live.tossCheck.example ? `, e.g. "${data.live.tossCheck.example}"` : ''}. `
+                    : 'The live feed hasn\'t been checked yet. '}
+                  Turn toss points on (TOSS_POINTS=true on the server) once matches in play reliably show a toss winner here.
+                </p>
+              </div>
+              <div className="px-4 py-3">
+                <div className="flex justify-between gap-4">
                   <dt className="text-ink-2">Your address, as the server sees it</dt>
                   <dd className="score break-all text-right">{data.clientIp || 'unknown'}</dd>
                 </div>
@@ -245,7 +306,7 @@ export default function AdminPage() {
       )}
 
       {/* Confirm first: results can't be changed through the app once saved */}
-      <Modal open={!!pending} onClose={() => !saving && setPending(null)} title="Save this result?">
+      <Modal open={!!pending} onClose={() => !saving && setPending(null)} title={pending?.kind === 'toss' ? 'Save this toss?' : pending?.kind === 'stage' ? 'Save this stage?' : 'Save this result?'}>
         {pending && (
           <div className="space-y-4">
             <div className="flex items-center gap-3">
@@ -256,17 +317,22 @@ export default function AdminPage() {
             <div>
               <div className="text-sm text-muted">{formatDate(pending.match.date)}, {pending.match.venue}</div>
               <div className="display text-2xl mt-1">
-                {pending.isDraw ? 'Tie or no result' : `${getTeam(pending.winnerTeamId).name} won`}
+                {pending.kind === 'toss' ? `${getTeam(pending.teamId).name} won the toss`
+                  : pending.kind === 'stage' ? STAGE_OPTIONS.find(([v]) => v === pending.stage)?.[1]
+                  : pending.isDraw ? 'Tie or no result' : `${getTeam(pending.winnerTeamId).name} won`}
               </div>
             </div>
-            {pending.match.date === today && (
+            {pending.kind === 'result' && pending.match.date === today && (
               <Alert type="warning">This match is today. Only save once it has finished.</Alert>
+            )}
+            {pending.kind === 'stage' && (
+              <Alert type="warning">Playoff matches and the final are worth more points. Both teams in Qualifier 1 or the Eliminator count as having reached the playoffs.</Alert>
             )}
             <Alert type="info">It counts for every game on the site and <strong className="font-medium">can't be changed afterwards</strong>. Check the real result first.</Alert>
             <div className="flex gap-3 justify-end pt-1">
               <button className="btn-secondary" onClick={() => setPending(null)} disabled={saving}>Cancel</button>
               <button className="btn-primary" onClick={confirmResult} disabled={saving}>
-                {saving ? <Spinner size="sm" label="Saving" /> : 'Save result'}
+                {saving ? <Spinner size="sm" label="Saving" /> : pending.kind === 'toss' ? 'Save toss' : pending.kind === 'stage' ? 'Save stage' : 'Save result'}
               </button>
             </div>
           </div>

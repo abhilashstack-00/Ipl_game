@@ -39,11 +39,17 @@ Taken from a local demo game (the 2026 season, results from the built-in schedul
 5. **Score.** Whenever one of your teams plays one of your opponent's teams (a *contest*), the real result decides the points. Results come in automatically; nobody enters them by hand except the site admin as a fallback.
 6. **Leaving.** Leave a season early and your teams stay in play, so your friend keeps their game and keeps scoring. Leaving before the season starts, or leaving a game against the computer, ends that game.
 
-| Result | Points |
-|---|---|
-| Your team wins | +2 |
-| Tie or no result | +1 each |
-| Your team loses | 0 |
+| Result | League | Playoffs (Qualifier 1, Eliminator, Qualifier 2) | Final |
+|---|---|---|---|
+| Your team wins | +2 | +4 | +6 |
+| Tie or no result | +1 each | +2 each | +3 each |
+| Your team loses | 0 | 0 | 0 |
+
+**Choose your home team with care.** Your home team scores +1 more every time it wins, and +3 once when it reaches the playoffs (it plays in Qualifier 1 or the Eliminator).
+
+**Toss:** +1 to whoever plays the team that wins the toss. This is switched off until the live feed is confirmed to report tosses reliably (`TOSS_POINTS=true` on the server).
+
+Games started before these rules keep the old points (2 for a win, 1 each for no result, no bonuses), so a finished game's score never changes.
 
 **When you own both teams in a match:** pick which side you play (the **Play as** buttons on the Dashboard or Fixtures page) before match day. Your opponent gets the other side. If no side is picked by match day, the match doesn't score. The computer, and a player who has left, always pick the stronger team.
 
@@ -61,6 +67,18 @@ Each team has a guide price: a rough value, not a minimum bid. Bids can go below
 | PBKS, GT | 12 |
 | LSG | 11 |
 
+### Season picks
+
+A second way to play, with no opponent to wait for. Pick 4 different teams within 60 credits (their guide prices) and make one of them captain. They score from every real match all season:
+
+- a win or no result scores as in a game (2, 4 in the playoffs, 6 in the final; half that each for no result), and your captain scores double;
+- underdog win: +1 when a team in fewer than 20% of squads wins (once there are at least 10 players);
+- toss: +1 for each of your teams that wins the toss (while toss points are on).
+
+A change counts from the next day's matches (00:00 UTC), and matches already played keep the squad you had that day. Change as often as you like before the season starts; after that, one team swap a week (Monday to Sunday, UTC). Changing the captain is not a swap. You can join mid-season.
+
+The leaderboard lists only players who choose to appear, by a leaderboard name that can't be a login name. Admins, the computer and guests are never listed; guests can try picks, which are deleted with the guest account. Between seasons the page says picks open when the next fixtures are out.
+
 ### Pages
 
 - **Try as guest:** play straight away with a temporary account (random name, no password, ends after 24 hours).
@@ -69,7 +87,8 @@ Each team has a guide price: a rough value, not a minimum bid. Bids can go below
 - **Dashboard:** score, next contest, your record and squad, recent results.
 - **Fixtures:** every match, filtered by contests, your teams or all; upcoming, waiting for a result, and played.
 - **Head-to-head:** you against your opponent, both squads and every contest so far.
-- **Admin** (admins only): enter an official result when the live feed has none, and check the live feed's daily call count and the IP address the server sees for you.
+- **Season:** season picks, your points match by match, and the leaderboard.
+- **Admin** (admins only): enter an official result, a match's stage or a toss winner when the live feed has none (none of them can be changed once saved), and check the live feed's daily call count, whether it reports tosses, and the IP address the server sees for you.
 
 ---
 
@@ -136,6 +155,7 @@ The backend runs on Render and the site on GitHub Pages. Always deploy both toge
 | `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | Your Turso database's URL and a read/write token. Turso keeps the backup; put it near the Render service (Oregon = AWS us-west-2). Without these, everything is wiped on each restart |
 | `LIVE_MATCH_PROVIDER`, `CRICAPI_KEY` | `cricapi` and your key, for live results |
 | `CRICAPI_DAILY_LIMIT`, `LIVE_ACTIVE_REFRESH_MIN`, `LIVE_IDLE_REFRESH_HOURS` | Optional. The defaults (90 calls a day, every 20 min on match days, every 6 h otherwise) fit CricAPI's free 100 calls a day |
+| `TOSS_POINTS` | Optional. `true` turns on toss points. Leave it off until the Admin page's "Server checks" shows the live feed reporting tosses |
 | `TRUST_PROXY_HOPS` | Optional. Leave it out on Render. Login rate limits need each player's real IP; check the Admin page's "Server checks" after deploying |
 
 ### Site (GitHub Pages)
@@ -156,7 +176,7 @@ Nothing built is committed. To build by hand (for example to test the production
 
 ## Testing
 
-`security-tests/attack.js` runs about 91 attack and functional checks against a local server and prints `SECURE` or `VULNERABLE` for each. Run it after any backend change. See [`security-tests/README.md`](security-tests/README.md) for the exact commands. It needs a throwaway database and test-only settings, so never run it against the live server.
+`security-tests/attack.js` runs about 126 attack and functional checks against a local server and prints `SECURE` or `VULNERABLE` for each. Run it after any backend change. See [`security-tests/README.md`](security-tests/README.md) for the exact commands. It needs a throwaway database and test-only settings, so never run it against the live server.
 
 Unit tests use Node's built-in test runner and need no server:
 
@@ -284,7 +304,17 @@ All game routes need `Authorization: Bearer <token>`. Routes that take a `sessio
 | GET | `/api/game/ipl-data` | Teams and built-in schedule (no login needed) |
 | GET | `/api/game/admin/matches` | Admin: every match and its result source |
 | POST | `/api/game/admin/match-result` | Admin: record an official result (can't overwrite) |
+| POST | `/api/game/admin/match-info` | Admin: record a missing stage (`stage`) or toss winner (`tossWinnerTeamId`); can't overwrite |
 | GET | `/api/game/live-status` | Admin: live feed status |
+
+### Season picks
+
+| Method | Route | What it does |
+|---|---|---|
+| GET | `/api/season/me` | Season dates, your squad, swaps left this week, your points match by match |
+| POST | `/api/season/picks` | Save your squad (`teams`: 4 team ids, `captain`); counts from tomorrow |
+| POST | `/api/season/profile` | Your leaderboard name (`displayName`) and whether you're listed (`showOnLeaderboard`) |
+| GET | `/api/season/leaderboard` | Top 100 listed players by leaderboard name, and your own position |
 
 The client never sends a match winner; results only come from the schedule, the live feed or an admin.
 

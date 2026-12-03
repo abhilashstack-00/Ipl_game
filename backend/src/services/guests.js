@@ -72,6 +72,11 @@ function cleanupExpiredGuests({ db, leaveSession, io }) {
     }
   }
 
+  // Season picks are only a try-out for guests: they go when the guest expires.
+  const expiredGuests = "SELECT id FROM users WHERE role = 'guest' AND expires_at <= ?";
+  db.prepare(`DELETE FROM season_match_points WHERE user_id IN (${expiredGuests})`).run(now);
+  db.prepare(`DELETE FROM season_pick_versions WHERE user_id IN (${expiredGuests})`).run(now);
+
   // A guest with no games has nothing worth keeping. Guests who played stay as rows,
   // so their name still shows in an opponent's game; their token no longer works.
   const removed = db.prepare(`

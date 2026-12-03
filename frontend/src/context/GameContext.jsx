@@ -10,6 +10,9 @@ export function GameProvider({ children }) {
   const { user } = useAuth()
   const [session, setSession] = useState(null)
   const [matches, setMatches] = useState([])
+  // From the same response: every bonus in this game (home team in the playoffs isn't tied to one
+  // match) and which points rules it uses.
+  const [matchInfo, setMatchInfo] = useState({ bonuses: [], rules: null })
   const [loading, setLoading] = useState(false)
   const [auctionLog, setAuctionLog] = useState([])
   const [notifications, setNotifications] = useState([])
@@ -38,6 +41,7 @@ export function GameProvider({ children }) {
     try {
       const r = await api.get(`/game/matches/${sessionId}`)
       setMatches(r.data.matches)
+      setMatchInfo({ bonuses: r.data.bonuses || [], rules: r.data.rules || null })
       return r.data.matches
     } catch (err) {
       console.error('Failed to fetch matches', err)
@@ -50,7 +54,7 @@ export function GameProvider({ children }) {
 
   // Drop the socket when the logged-in user changes so it never carries a stale identity.
   useEffect(() => {
-    if (!user) { setSession(null); setMatches([]) }
+    if (!user) { setSession(null); setMatches([]); setMatchInfo({ bonuses: [], rules: null }) }
     return () => disconnectSocket()
   }, [user?.id])
 
@@ -170,6 +174,7 @@ export function GameProvider({ children }) {
       await api.post('/game/session/leave')
       setSession(null)
       setMatches([])
+      setMatchInfo({ bonuses: [], rules: null })
       setAuctionLog([])
       return true
     } finally { setLoading(false) }
@@ -225,14 +230,20 @@ export function GameProvider({ children }) {
     return r.data
   }
 
+  // Stage or toss for a match, when neither the schedule nor the live feed has it. Never overwrites.
+  const adminSetMatchInfo = async (matchId, info) => {
+    const r = await api.post('/game/admin/match-info', { matchId, ...info })
+    return r.data
+  }
+
   return (
     <GameContext.Provider value={{
-      session, matches, loading, auctionLog, notifications,
+      session, matches, bonuses: matchInfo.bonuses, rules: matchInfo.rules, loading, auctionLog, notifications,
       fetchSession, fetchMatches, createSession, createComputerSession, joinSession,
       findOpponent, checkSearch, stopSearching,
       leaveSession,
       selectHomeTeam, placeBid, passTeam, finalizeAuction, processMatch, chooseSide,
-      adminSetMatchResult, addNotification,
+      adminSetMatchResult, adminSetMatchInfo, addNotification,
     }}>
       {children}
     </GameContext.Provider>

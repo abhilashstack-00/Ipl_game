@@ -11,7 +11,7 @@ import { counts, sessionScore } from '../utils/matches'
 // You against your opponent: score, both squads, and every contest played so far.
 export default function HeadToHeadPage() {
   const { user } = useAuth()
-  const { session, matches, fetchMatches } = useGame()
+  const { session, matches, bonuses, fetchMatches } = useGame()
   const navigate = useNavigate()
 
   useEffect(() => {
@@ -26,8 +26,8 @@ export default function HeadToHeadPage() {
   const opponent = session.players?.find(p => p.id !== myId)
   const oppName = opponent?.username || 'Opponent'
   const all = matches || []
-  const mine = sessionScore(all, myId)
-  const theirs = sessionScore(all, opponent?.id)
+  const mine = sessionScore(all, myId, bonuses)
+  const theirs = sessionScore(all, opponent?.id, bonuses)
   const history = all.filter(m => counts(m) && m.processed).reverse()
 
   const teamRecord = (teamId) => {

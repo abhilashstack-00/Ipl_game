@@ -1,13 +1,19 @@
 import React from 'react'
 import { TeamChip, Spinner } from './UI'
 import { getTeam } from '../utils/iplData'
-import { counts, formatDate, matchState, pointsForMatch, sideOwners, canPickSide } from '../utils/matches'
+import { counts, formatDate, matchState, pointsForMatch, sideOwners, canPickSide, stageLabel } from '../utils/matches'
 
+// Who scored what from one match. Usually one tag; two when both players scored different amounts
+// (for example the toss went to the other side).
 export function PointsTag({ points, opponentName = 'them' }) {
   if (!points) return null
-  if (points.me === 2) return <span className="tag-win">+2 you</span>
-  if (points.them === 2) return <span className="tag-loss">+2 {opponentName}</span>
-  return <span className="tag-draw">+1 each</span>
+  if (points.outcome === 'drawn' && points.me === points.them) return <span className="tag-draw">+{points.me} each</span>
+  return (
+    <>
+      {points.me > 0 && <span className={points.outcome === 'drawn' ? 'tag-draw' : 'tag-win'}>+{points.me} you</span>}
+      {points.them > 0 && <span className={points.outcome === 'drawn' ? 'tag-draw' : 'tag-loss'}>+{points.them} {opponentName}</span>}
+    </>
+  )
 }
 
 function ownerLabel(userId, myId, opponentName) {
@@ -88,6 +94,7 @@ export function MatchRow({ match, myId, opponentName, onPickSide, picking, showD
       {showDate && (
         <div className="text-xs text-muted sm:text-sm leading-tight w-[4.5rem] whitespace-nowrap sm:w-auto">
           {formatDate(match.date)}
+          {stageLabel(match) && <div className="text-accent font-medium mt-0.5">{stageLabel(match)}</div>}
         </div>
       )}
       <div className="flex items-center gap-3 min-w-0">

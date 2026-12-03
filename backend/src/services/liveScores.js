@@ -1,4 +1,11 @@
 const { MATCH_SCHEDULE } = require('../db/iplData');
+const { TEST_PLAYOFF_MATCHES } = require('../db/testFixtures');
+const { stageFromName, tossWinnerNameFromStatus } = require('./scoring');
+
+// Test-only playoff and final fixtures (db/testFixtures.js), so the playoff, home-team and toss
+// points can be tested out of season. Honoured only when the test helper is on.
+const TEST_PLAYOFFS = (process.env.ALLOW_TEST_HELPER || '').trim().toLowerCase() === 'true'
+  && (process.env.TEST_PLAYOFFS || '').trim().toLowerCase() === 'true';
 
 // The free CricAPI plan allows 100 calls a day, so the feed refreshes on a budget:
 // every 20 minutes while a match is due today, every 6 hours otherwise, and never more
@@ -60,6 +67,7 @@ function resetState() {
     lastError: null,
     apiHitsToday: null,
     apiHitsLimit: null,
+    tossCheck: null,
   };
   inflight = null;
 }
@@ -166,6 +174,10 @@ function parseCricApiMatch(match, sourceTag = 'cricapi') {
 
   const winner = parseWinner(match);
   const date = toIsoDate(match.dateTimeGMT || match.date || match.matchStarted);
+  // The toss: a tossWinner field when the feed has one, else the in-play status
+  // ("Mumbai Indians won the toss and elected to bat"). Only one of the two teams counts.
+  const tossName = match.tossWinner || tossWinnerNameFromStatus(match.status);
+  const tossTeam = tossName ? resolveTeamId(tossName) : null;
 
   return {
     id: `${sourceTag}:${match.id || `${team1}-${team2}-${date || 'na'}`}`,
@@ -175,6 +187,8 @@ function parseCricApiMatch(match, sourceTag = 'cricapi') {
     venue: match.venue || 'TBD',
     liveStatus: match.status || 'Live',
     result: winner ? { winner, method: 'live-api' } : null,
+    stage: stageFromName(match.name),
+    tossWinner: tossTeam === team1 || tossTeam === team2 ? tossTeam : null,
     source: 'cricapi',
   };
 }
@@ -211,6 +225,17 @@ async function fetchCricApiMatches() {
 
   const currentPayload = await fetchJson(`https://api.cricapi.com/v1/currentMatches?apikey=${encodeURIComponent(key)}&offset=0`);
   const currentRows = Array.isArray(currentPayload?.data) ? currentPayload.data : [];
+  // Does the feed say who won the toss? Checked on every current match (any series, not only the
+  // IPL) so it can be confirmed out of season, at no extra cost. Shown on the admin page.
+  const withToss = currentRows
+    .map((m) => ({ name: m.name || 'A match', toss: m.tossWinner || tossWinnerNameFromStatus(m.status) }))
+    .filter((m) => m.toss);
+  diagnostics.tossCheck = {
+    at: clock(),
+    currentMatches: currentRows.length,
+    withToss: withToss.length,
+    example: withToss[0] ? `${withToss[0].name}: ${withToss[0].toss} won the toss` : null,
+  };
 
   // The IPL series ID only changes once a season, so look it up at most once a day.
   if (!series.id || clock() - series.ts >= SERIES_ID_TTL_MS) {
@@ -321,13 +346,14 @@ function getLiveDiagnostics() {
     lastSuccessTs: diagnostics.lastSuccessTs || null,
     lastError: diagnostics.lastError,
     hasCricApiKey: !!process.env.CRICAPI_KEY,
+    tossCheck: diagnostics.tossCheck,
     seriesFilter: process.env.LIVE_SERIES_FILTER || 'ipl',
   };
 }
 
 async function getEffectiveSchedule() {
   const liveMatches = await getLiveMatches();
-  const staticMatches = MATCH_SCHEDULE.map((m) => ({ ...m }));
+  const staticMatches = [...MATCH_SCHEDULE, ...(TEST_PLAYOFFS ? TEST_PLAYOFF_MATCHES : [])].map((m) => ({ ...m }));
 
   const consumedLiveIds = new Set();
 
@@ -336,6 +362,8 @@ async function getEffectiveSchedule() {
     if (!live) {
       return {
         ...match,
+        stage: match.stage || null,
+        tossWinner: match.tossWinner || null,
         liveStatus: null,
         source: 'static',
       };
@@ -349,6 +377,9 @@ async function getEffectiveSchedule() {
       // Keep static schedule as source of truth for fixtures, but expose only active live result suggestions.
       suggestedResult: match.result ? null : (live.result || null),
       liveStatus: match.result ? null : live.liveStatus,
+      // The schedule's own stage wins; otherwise the feed's match name.
+      stage: match.stage || live.stage || null,
+      tossWinner: match.tossWinner || live.tossWinner || null,
       source: live.source,
     };
   });
@@ -364,6 +395,8 @@ async function getEffectiveSchedule() {
       result: null,
       suggestedResult: m.result || null,
       liveStatus: m.liveStatus || 'Live',
+      stage: m.stage || null,
+      tossWinner: m.tossWinner || null,
       source: m.source,
       external: true,
     }));

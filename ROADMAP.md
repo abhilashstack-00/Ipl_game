@@ -11,7 +11,7 @@ Legend: `[x]` done · `[ ]` to do · `[~]` in progress
 | 2 | Play the computer + head-to-head fixes | Done |
 | 3 | Permanent database (Turso) | Done |
 | 4 | Glass redesign and polish for reviewers | Done |
-| 5 | Season picks and the global rank | **Next** |
+| 5 | Season picks, the global rank and scoring upgrades | Built, not pushed |
 | 6 | 2027 season prep | February |
 | 7 | Matchday predictions | |
 | 8 | Friend leagues and share cards | |
@@ -80,15 +80,22 @@ Earlier documents and commit `5420032` use older numbers: "Phase 5" there means 
 - [x] "Try as guest" instead of a shared demo account: each reviewer gets their own temporary account (random name, no password, 24 hours, 10 per hour per IP); expired guests leave their games the same way "Leave game" works. Guests are left out of the Phase 5 leaderboard
 - [x] Auction screen relies on live updates and checks in every 5 s instead of every second (4x fewer requests; a bid reached the other player in 26 ms, the next team appears within 1 s of the clock running out)
 
-## Phase 5: Season picks and the global rank  `[ ]`
-- [ ] Pick 4 teams within 60 credits (guide prices); weekly captain scores double
-- [ ] Underdog bonus (+1 for a win by a team owned by under 20% of players, ownership frozen at lock)
-- [ ] One transfer a week; changes lock at 00:00 UTC on match day
-- [ ] Scoring on the server from trusted results only, applied lazily, never twice (unique per entry and match)
-- [ ] Global leaderboard: opt-in display names, never login names; admins, bots and guests excluded; top 100 plus your own position
-- [ ] Season page in the full dashboard layout (leaderboard in the right panel); "Season" added to the sidebar and tab bar
-- [ ] Lesson from Phase 3: leaderboard computed locally, updated only when a result arrives; no heavy work on page load
-- [ ] Harness checks: over budget, fifth team, changes after the lock, leaderboard shows no login names
+## Phase 5: Season picks, the global rank and scoring upgrades  `[x]` (built 3 Dec 2026, not pushed yet)
+Part A, scoring upgrades for games (from the owner's list):
+- [x] Points by stage: league 2 / 1, playoffs 4 / 2, final 6 / 3 (win / no result each); stage from the feed's match name, or an admin
+- [x] Home team: +1 extra every time it wins, +3 once when it reaches the playoffs
+- [x] Toss: +1 to whoever plays the toss winner; recorded from the feed or an admin, off until real data confirms it (`TOSS_POINTS=true`)
+- [x] Games created earlier keep the old points (`rules_version` 1)
+
+Part B, season picks:
+- [x] Pick 4 teams within 60 credits (guide prices); the captain scores double and can change any time (same lock)
+- [x] Underdog bonus (+1 for a win by a team in under 20% of squads, at least 10 entries, counted from the squads in force on match day)
+- [x] Unlimited changes before the season, then one swap a week (Monday-Sunday UTC); changes count from the next day (00:00 UTC); joining late is allowed
+- [x] Scoring on the server from trusted results only, applied lazily, never twice (unique per season, match and kind)
+- [x] Global leaderboard: opt-in display names, never login names; admins, bots and guests excluded; top 100 plus your own position
+- [x] Season page (leaderboard beside your points); "Season" added to the sidebar and tab bar
+- [x] Lesson from Phase 3: everything runs on the local database; a page load only scores matches that are new
+- [x] Harness checks: over budget, wrong squad size, too many swaps, picks after the last match day, leaderboard shows no login names or ids, scoring idempotent
 
 ## Phase 6: 2027 season prep  `[ ]` (when the BCCI publishes fixtures, usually February)
 - [ ] Load the 2027 schedule into `iplData.js`

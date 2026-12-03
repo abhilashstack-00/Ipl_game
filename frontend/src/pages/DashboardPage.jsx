@@ -6,11 +6,11 @@ import { useGame } from '../context/GameContext'
 import { TeamChip, ScoreStrip, Stat, EmptyState, SectionHeading, Alert } from '../components/UI'
 import { MatchRow, SidePicker } from '../components/MatchBits'
 import { getTeam } from '../utils/iplData'
-import { counts, formatDate, matchState, sessionScore, sideOwners, canPickSide } from '../utils/matches'
+import { counts, formatDate, matchState, sessionScore, sideOwners, canPickSide, winPoints, stageLabel } from '../utils/matches'
 
 export default function DashboardPage() {
   const { user } = useAuth()
-  const { session, matches, fetchMatches, chooseSide, addNotification } = useGame()
+  const { session, matches, bonuses, fetchMatches, chooseSide, addNotification } = useGame()
   const navigate = useNavigate()
   const [picking, setPicking] = useState('')
 
@@ -27,7 +27,7 @@ export default function DashboardPage() {
   const opponent = session.players?.find(p => p.id !== myId)
   const oppName = opponent?.username || 'Opponent'
   const all = matches || []
-  const score = sessionScore(all, myId)
+  const score = sessionScore(all, myId, bonuses)
 
   const upcomingContests = all.filter(m => counts(m) && ['upcoming', 'today'].includes(matchState(m)))
   const seasonOver = all.length > 0 && !all.some(m => ['upcoming', 'today'].includes(matchState(m)))
@@ -98,7 +98,7 @@ export default function DashboardPage() {
                 <p className="mt-4 text-ink-2">
                   {nextSides.needsChoice
                     ? `You own both teams. Pick your side before match day.`
-                    : <>Your <strong className="text-ink">{getTeam(nextSides.mine).short}</strong> against {oppName}'s <strong className="text-ink">{getTeam(nextSides.theirs).short}</strong>. A win is worth 2 points.</>}
+                    : <>Your <strong className="text-ink">{getTeam(nextSides.mine).short}</strong> against {oppName}'s <strong className="text-ink">{getTeam(nextSides.theirs).short}</strong>. {stageLabel(next) ? `${stageLabel(next)}: a` : 'A'} win is worth {winPoints(next, session.session.rulesVersion)} points.</>}
                 </p>
                 <p className="text-sm text-muted mt-1">{next.venue}</p>
               </>

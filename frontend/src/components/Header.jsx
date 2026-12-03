@@ -1,6 +1,6 @@
 import React from 'react'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
-import { CalendarDays, DoorOpen, Gavel, LayoutDashboard, LogOut, Moon, Play, Shield, Sun, Swords } from 'lucide-react'
+import { CalendarDays, DoorOpen, Gavel, LayoutDashboard, LogOut, Moon, Play, Shield, Sun, Swords, Trophy } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useGame } from '../context/GameContext'
 import { useTheme } from '../context/ThemeContext'
@@ -8,7 +8,7 @@ import { sessionScore } from '../utils/matches'
 
 // The app shell (Phase 5): a glass top bar, an icon sidebar on wider screens and a bottom tab bar
 // on phones. All three read the same list of destinations, which follows what you're doing.
-// Later phases add Season, Predictions and Leagues to this list.
+// Season picks are always there, whatever game you're in. Later phases add Predictions and Leagues.
 
 export function useNavItems() {
   const { user } = useAuth()
@@ -26,6 +26,7 @@ export function useNavItems() {
   } else {
     items.push({ to: '/lobby', label: 'Play', short: 'Play', icon: Play })
   }
+  items.push({ to: '/season', label: 'Season', short: 'Season', icon: Trophy })
   if (user?.role === 'admin') items.push({ to: '/admin', label: 'Admin', short: 'Admin', icon: Shield })
   return items
 }
@@ -106,14 +107,14 @@ export function TabBar() {
 // Glass top bar: logo, score during a season, theme, your name, leave and log out.
 export default function Header() {
   const { user, logout } = useAuth()
-  const { session, matches, leaveSession } = useGame()
+  const { session, matches, bonuses, leaveSession } = useGame()
   const navigate = useNavigate()
 
   const status = session?.session?.status
   const inGame = !!user && status === 'active'
   const canLeave = !!user && !!session && ['waiting', 'auction', 'active'].includes(status)
   const opponent = session?.players?.find(p => p.id !== user?.id)
-  const score = sessionScore(matches, user?.id)
+  const score = sessionScore(matches, user?.id, bonuses)
 
   const handleLogout = async () => {
     // A guest account has no password, so logging out is final. Leave the game too,

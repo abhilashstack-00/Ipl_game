@@ -147,12 +147,60 @@ async function register(name) {
   ]);
   const ms = await call('GET', `/game/matches/${sid}`, A.token);
   const rows = ms.data.results.filter((x) => x.match_id === cm.id);
-  const awarded = ms.data.results.reduce((acc, x) => acc + x.points_to_winner + x.points_to_loser, 0);
+  // The ledger: match results plus bonuses (home team, toss), which are kept in their own table.
+  const awarded = ms.data.results.reduce((acc, x) => acc + x.points_to_winner + x.points_to_loser, 0)
+    + (ms.data.bonuses || []).reduce((acc, b) => acc + b.points, 0);
   // Scores are kept per game (session_players), so compare this game's scores with its ledger.
   const gamePlayers = (await call('GET', '/game/session', A.token)).data.session.players;
   const gamePoints = gamePlayers.reduce((acc, p) => acc + p.points, 0);
   record('Concurrent writes: one result row, points match ledger', rows.length === 1 && gamePoints === awarded,
     `rows for ${cm.id}=${rows.length}, game points=${gamePoints}, ledger points=${awarded}`);
+
+  // --- Points by stage, home team and toss bonuses ---------------------------
+  // Needs the test-only playoff fixtures: start the server with TEST_PLAYOFFS=true TOSS_POINTS=true.
+  const pm = (id) => ms.data.matches.find((m) => m.id === id);
+  if (pm('test_q1') && pm('test_final')) {
+    const res = (id) => ms.data.results.find((x) => x.match_id === id);
+    const q1 = res('test_q1'); const el = res('test_el'); const q2 = res('test_q2'); const fin = res('test_final');
+    record('[functional] Playoff wins are worth 4, the final 6, a playoff no-result 2 each',
+      q1?.points_to_winner === 4 && el?.points_to_winner === 4 && q2?.is_draw === 1 && q2.points_to_winner === 2 && q2.points_to_loser === 2 && fin?.points_to_winner === 6,
+      `Q1=${q1?.points_to_winner} El=${el?.points_to_winner} Q2=${q2?.points_to_winner}/${q2?.points_to_loser} final=${fin?.points_to_winner}`);
+    const league = ms.data.results.find((x) => !x.match_id.startsWith('test_') && !x.is_draw);
+    record('[functional] League wins are still worth 2', league?.points_to_winner === 2, `league win=${league?.points_to_winner}`);
+
+    const bon = ms.data.bonuses || [];
+    const find = (kind, ref) => bon.filter((b) => b.kind === kind && b.ref === ref);
+    // Seeded games: csk and mi are the two home teams; both play Qualifier 1, so both made the playoffs.
+    const playoffOk = find('home-playoffs', 'csk').length === 1 && find('home-playoffs', 'csk')[0].userId === owner.csk && find('home-playoffs', 'csk')[0].points === 3
+      && find('home-playoffs', 'mi').length === 1 && find('home-playoffs', 'mi')[0].userId === owner.mi;
+    record('[functional] A home team in the playoffs pays its owner 3 points, once', playoffOk,
+      `csk=${JSON.stringify(find('home-playoffs', 'csk'))} mi=${JSON.stringify(find('home-playoffs', 'mi'))}`);
+    // mi (a home team) wins Qualifier 1, csk (a home team) wins the final; rcb isn't a home team.
+    const homeWinOk = find('home-win', 'test_q1')[0]?.userId === owner.mi && find('home-win', 'test_final')[0]?.userId === owner.csk
+      && find('home-win', 'test_el').length === 0 && find('home-win', 'test_q1')[0]?.points === 1;
+    record('[functional] A home team win pays 1 more point, only for home teams', homeWinOk,
+      `q1=${JSON.stringify(find('home-win', 'test_q1'))} final=${JSON.stringify(find('home-win', 'test_final'))} el=${find('home-win', 'test_el').length}`);
+    const tossOk = [['test_q1', 'csk'], ['test_el', 'rcb'], ['test_q2', 'kkr'], ['test_final', 'mi']]
+      .every(([id, team]) => find('toss', id).length === 1 && find('toss', id)[0].userId === owner[team] && find('toss', id)[0].points === 1);
+    record('[functional] The toss pays 1 point to whoever plays the team that won it', tossOk,
+      ['test_q1', 'test_el', 'test_q2', 'test_final'].map((id) => `${id}:${find('toss', id)[0]?.userId === owner[pm(id).tossWinner] ? 'ok' : 'wrong'}`).join(' '));
+
+    // Many fetches at once must not pay anything twice.
+    await Promise.all(Array.from({ length: 8 }, (_, i) => call('GET', `/game/matches/${sid}`, i % 2 ? A.token : B.token)));
+    const again = await call('GET', `/game/matches/${sid}`, A.token);
+    const players2 = (await call('GET', '/game/session', A.token)).data.session.players;
+    const ledger2 = again.data.results.reduce((acc, x) => acc + x.points_to_winner + x.points_to_loser, 0) + again.data.bonuses.reduce((acc, b) => acc + b.points, 0);
+    record('Repeated and concurrent fetches never pay a bonus twice', again.data.bonuses.length === bon.length && players2.reduce((a, p) => a + p.points, 0) === ledger2,
+      `bonuses ${bon.length} -> ${again.data.bonuses.length}, points ${players2.reduce((a, p) => a + p.points, 0)} vs ledger ${ledger2}`);
+    const q1Row = again.data.matches.find((m) => m.id === 'test_q1');
+    record('[functional] Each match shows its stage and who scored what', q1Row.stage === 'qualifier1' && q1Row.points?.[owner.mi] === 5 && q1Row.points?.[owner.csk] === 1,
+      `stage=${q1Row.stage} points=${JSON.stringify(q1Row.points)}`);
+  } else {
+    console.log('(skipped stage, home team and toss checks: start the server with TEST_PLAYOFFS=true TOSS_POINTS=true)');
+  }
+
+  r = await call('POST', '/game/admin/match-info', B.token, { matchId: contestNoResult[3].id, stage: 'final' });
+  record('Player sets a match\'s stage (admin only)', r.status === 403, `HTTP ${r.status} ${r.data?.error || ''}`);
 
   // --- Invalid state transitions ------------------------------------------
   const so = sameOwnerWithResult;
@@ -286,6 +334,141 @@ async function register(name) {
     const ov = r.data?.matches?.find((m) => m.id === m9.id);
     record('[functional] Admin overview shows the admin result', r.status === 200 && ov?.status === 'decided' && ov?.source === 'admin' && ov?.enteredBy === A.user.username,
       `HTTP ${r.status} status=${ov?.status} source=${ov?.source}`);
+
+    // Stage and toss fallback: allowed only where nothing is known yet; nothing can be overwritten.
+    const future = contestNoResult[4]; // no result yet, so its stage may still be entered
+    r = await call('POST', '/game/admin/match-info', A.token, { matchId: future.id, stage: 'qualifier1', winnerTeamId: future.team1 });
+    record('Admin match info with extra fields (e.g. a winner)', r.status === 400, `HTTP ${r.status} ${r.data?.error || ''}`);
+    r = await call('POST', '/game/admin/match-info', A.token, { matchId: future.id, stage: 'semi-final' });
+    record('Admin sets a stage that does not exist', r.status === 400, `HTTP ${r.status} ${r.data?.error || ''}`);
+    r = await call('POST', '/game/admin/match-info', A.token, { matchId: cm.id, stage: 'final' });
+    record('Admin changes the stage of a match that already has a result', r.status === 409, `HTTP ${r.status} ${r.data?.error || ''}`);
+    const notPlayedYet = ms.data.matches.find((m) => m.date > new Date().toISOString().slice(0, 10));
+    if (notPlayedYet) {
+      r = await call('POST', '/game/admin/match-info', A.token, { matchId: notPlayedYet.id, tossWinnerTeamId: notPlayedYet.team1 });
+      record('Admin enters a toss before match day', r.status === 409, `HTTP ${r.status} ${r.data?.error || ''}`);
+    } else {
+      console.log('(skipped toss-before-match-day check: every match in the schedule has been played)');
+    }
+    r = await call('POST', '/game/admin/match-info', A.token, { matchId: future.id, stage: 'qualifier1' });
+    const r2 = await call('POST', '/game/admin/match-info', A.token, { matchId: future.id, stage: 'final' });
+    record('[functional] Admin sets a missing stage once; it cannot be changed after', r.status === 200 && r2.status === 409, `HTTP ${r.status}, then ${r2.status}`);
+    if (pm('test_q1')) {
+      r = await call('POST', '/game/admin/match-info', A.token, { matchId: 'test_q1', tossWinnerTeamId: 'mi' });
+      record('Admin overwrites a toss the feed already reported', r.status === 409, `HTTP ${r.status} ${r.data?.error || ''}`);
+    }
+  }
+
+  // --- Season picks ------------------------------------------------------------------
+  // Uses carl (C), who isn't in a game, so no new accounts count against the sign-up limit.
+  // "Today" is moved with the test-only POST /season/debug/today (needs ALLOW_TEST_HELPER).
+  {
+    const addDays = (d, n) => { const x = new Date(`${d}T00:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+    const setToday = (date) => call('POST', '/season/debug/today', C.token, { date });
+    const pick = (token, teams, captain = teams[0], extra = {}) => call('POST', '/season/picks', token, { teams, captain, ...extra });
+
+    r = await call('GET', '/season/me');
+    record('Season picks need a login', r.status === 401, `HTTP ${r.status}`);
+    await setToday(null);
+    let me = await call('GET', '/season/me', C.token);
+    const season = me.data?.season || {};
+    record('[functional] Season page loads with the season dates', me.status === 200 && !!season.firstDate && !!season.lastDate,
+      `HTTP ${me.status} ${season.year} ${season.firstDate} to ${season.lastDate}, phase ${season.phase}`);
+    if (season.phase === 'over') {
+      r = await pick(C.token, ['csk', 'mi', 'pbks', 'gt']);
+      record('[functional] Picks are closed after the season\'s last match day', r.status === 409, `HTTP ${r.status} ${r.data?.error || ''}`);
+    }
+
+    // Before the season: unlimited changes.
+    const pre = addDays(season.firstDate, -5);
+    await setToday(pre);
+    const badSquads = [
+      ['csk', 'mi', 'rcb', 'kkr'], // over budget
+      ['csk', 'mi', 'gt'], // 3 teams
+      ['csk', 'csk', 'gt', 'lsg'], // the same team twice
+      ['csk', 'mi', 'gt', 'xyz'], // an unknown team
+    ];
+    const badStatus = [];
+    for (const teams of badSquads) badStatus.push((await pick(C.token, teams)).status);
+    badStatus.push((await pick(C.token, ['csk', 'mi', 'gt', 'lsg'], 'rcb')).status);
+    record('Squads that break the rules are refused (budget, size, repeats, unknown team, captain)', badStatus.every((st) => st === 400), `HTTP ${badStatus.join(', ')}`);
+    r = await pick(C.token, ['csk', 'mi', 'pbks', 'gt'], 'csk', { userId: B.user.id });
+    record('Picks cannot be saved for another player (no userId field)', r.status === 400, `HTTP ${r.status} ${r.data?.error || ''}`);
+
+    r = await pick(C.token, ['rr', 'dc', 'lsg', 'gt'], 'rr');
+    let r2 = await pick(C.token, ['csk', 'mi', 'pbks', 'gt'], 'csk');
+    record('[functional] Before the season a squad can be changed freely; it counts from tomorrow',
+      r.status === 200 && r2.status === 200 && r2.data.pending && r2.data.squad.effectiveFrom === addDays(pre, 1) && r2.data.swaps.free,
+      `HTTP ${r.status}, ${r2.status}; counts from ${r2.data?.squad?.effectiveFrom}`);
+    r = await call('POST', '/auth/guest', null, {});
+    const SG = r.data;
+    r = await pick(SG.token, ['csk', 'mi', 'pbks', 'gt']);
+    record('[functional] A guest can try season picks', r.status === 200, `HTTP ${r.status} ${r.data?.error || ''}`);
+    r = await call('POST', '/season/profile', SG.token, { displayName: `Guest ${tag}`, showOnLeaderboard: true });
+    record('A guest cannot join the leaderboard', r.status === 403, `HTTP ${r.status} ${r.data?.error || ''}`);
+
+    // During the season: one swap a week.
+    await setToday(addDays(season.firstDate, 1));
+    r = await pick(C.token, ['csk', 'mi', 'rr', 'lsg']);
+    record('Two team swaps in one week are refused', r.status === 409, `HTTP ${r.status} ${r.data?.error || ''}`);
+    r = await pick(C.token, ['csk', 'mi', 'pbks', 'lsg']);
+    record('[functional] One team swap a week is allowed', r.status === 200 && r.data.swaps.used === 1 && r.data.swaps.left === 0,
+      `HTTP ${r.status} used ${r.data?.swaps?.used}, left ${r.data?.swaps?.left}`);
+    r = await pick(C.token, ['csk', 'mi', 'pbks', 'lsg'], 'mi');
+    r2 = await pick(C.token, ['csk', 'mi', 'pbks', 'lsg'], 'csk');
+    record('[functional] Changing the captain is not a swap', r.status === 200 && r2.status === 200 && r2.data.swaps.used === 1,
+      `HTTP ${r.status}, ${r2.status}, used ${r2.data?.swaps?.used}`);
+
+    // After the playoffs: points from the trusted results with the squad of the day
+    // (csk captain, mi, pbks, lsg). Q1 csk v mi, mi won: 4 + csk toss 1. Q2 csk v kkr, no result:
+    // csk 2 x 2. Final mi v csk, csk won: 6 x 2 + mi toss 1. Eliminator rcb v kkr: nothing.
+    if (pm('test_q1')) {
+      await setToday(addDays(season.lastDate, 1));
+      me = await call('GET', '/season/me', C.token);
+      const pts = (id) => me.data?.points?.matches?.find((m) => m.matchId === id)?.points;
+      const got = ['test_q1', 'test_el', 'test_q2', 'test_final'].map(pts);
+      record('[functional] Season points: stage points, captain doubled, toss +1, from trusted results',
+        got[0] === 5 && got[1] === undefined && got[2] === 4 && got[3] === 13, `Q1 ${got[0]}, El ${got[1]}, Q2 ${got[2]}, final ${got[3]}`);
+      const before = me.data.points.total;
+      const many = await Promise.all(Array.from({ length: 8 }, () => call('GET', '/season/me', C.token)));
+      const totals = many.map((x) => x.data?.points?.total);
+      record('Scoring the season is idempotent (8 requests at once)', totals.every((t) => t === before), `total ${before}, then ${[...new Set(totals)].join(', ')}`);
+      r = await pick(C.token, ['csk', 'mi', 'pbks', 'gt']);
+      record('[functional] Picks close after the last match day', r.status === 409, `HTTP ${r.status} ${r.data?.error || ''}`);
+    }
+
+    // Leaderboard: opt in with a display name; login names never shown.
+    r = await call('GET', '/season/leaderboard', C.token);
+    record('[functional] Not on the leaderboard until you opt in', r.status === 200 && r.data.me && !r.data.me.listed, `HTTP ${r.status} listed=${r.data?.me?.listed}`);
+    const nameChecks = [
+      (await call('POST', '/season/profile', C.token, { displayName: C.user.username.toUpperCase() })).status,
+      (await call('POST', '/season/profile', C.token, { displayName: B.user.username })).status,
+      (await call('POST', '/season/profile', C.token, { displayName: 'x' })).status,
+      (await call('POST', '/season/profile', C.token, { displayName: 'guest_abc' })).status,
+    ];
+    record('Leaderboard names cannot be a login name, too short or reserved', nameChecks[0] === 400 && nameChecks[1] === 409 && nameChecks[2] === 400 && nameChecks[3] === 400,
+      `HTTP ${nameChecks.join(', ')}`);
+    r = await call('POST', '/season/profile', C.token, { displayName: `Carl ${tag}`, showOnLeaderboard: true, role: 'admin' });
+    record('Profile accepts no other fields (e.g. role)', r.status === 400, `HTTP ${r.status} ${r.data?.error || ''}`);
+    r = await call('POST', '/season/profile', C.token, { displayName: `Carl ${tag}`, showOnLeaderboard: true });
+    const taken = await call('POST', '/season/profile', B.token, { displayName: `CARL ${tag}` });
+    record('[functional] A player opts in with a name; nobody else can take it in any letter case', r.status === 200 && taken.status === 409,
+      `HTTP ${r.status}, then ${taken.status}`);
+    r = await call('GET', '/season/leaderboard', B.token);
+    const text = JSON.stringify(r.data || {});
+    const carl = r.data?.entries?.find((e) => e.name === `Carl ${tag}`);
+    record('The leaderboard shows display names only (no login names or ids)',
+      r.status === 200 && !!carl && !text.includes(C.user.username) && !text.includes(C.user.id) && !r.data.entries.some((e) => 'id' in e || 'username' in e),
+      `HTTP ${r.status} listed ${r.data?.listed}, Carl rank ${carl?.rank} with ${carl?.points}`);
+    record('[functional] Guests are not ranked', !text.includes(SG.user.username) && !r.data.entries.some((e) => e.name.startsWith('Guest')), `${r.data?.listed} listed`);
+    r = await call('POST', '/season/profile', C.token, { showOnLeaderboard: false });
+    const hidden = await call('GET', '/season/leaderboard', B.token);
+    record('[functional] A player can leave the leaderboard', r.status === 200 && !hidden.data.entries.some((e) => e.name === `Carl ${tag}`), `HTTP ${r.status}`);
+    if (process.env.SETUP_JS) {
+      r = await call('POST', '/season/profile', A.token, { displayName: `Admin ${tag}`, showOnLeaderboard: true });
+      record('Admins are not listed on the leaderboard', r.status === 403, `HTTP ${r.status}`);
+    }
+    await setToday(null);
   }
 
   // --- ADMIN_USERNAMES env var ----------------------------------------------

@@ -16,6 +16,7 @@ let now;
 let calls;
 let finished; // whether the fake feed reports LSG v DC (2026-04-01) as finished
 let fail;     // make every call answer like an exhausted key
+let current;  // what currentMatches returns
 
 function json(body) {
   return { ok: true, json: async () => body };
@@ -25,7 +26,7 @@ global.fetch = async (url) => {
   const endpoint = new URL(url).pathname.split('/').pop();
   calls.push(endpoint);
   if (fail) return json({ status: 'failure', reason: 'hits limit reached' });
-  if (endpoint === 'currentMatches') return json({ status: 'success', data: [] });
+  if (endpoint === 'currentMatches') return json({ status: 'success', data: current });
   if (endpoint === 'series') return json({ status: 'success', data: [{ id: 's1', name: 'Indian Premier League 2026' }] });
   if (endpoint === 'series_info') {
     const matchList = finished ? [{
@@ -47,6 +48,7 @@ beforeEach(() => {
   calls = [];
   finished = false;
   fail = false;
+  current = [];
 });
 
 test('requests arriving together share one refresh', async () => {
@@ -120,4 +122,31 @@ test('a refused key backs off for 15 minutes and keeps the last good data', asyn
   now += 10 * MIN;
   await getEffectiveSchedule();
   assert.equal(calls.length, after, 'no retry during back-off');
+});
+
+test('playoff stage and toss are read from the feed, and the toss check counts every series', async () => {
+  now = Date.parse('2026-05-26T15:00:00Z');
+  current = [
+    {
+      id: 'p1',
+      name: 'Chennai Super Kings vs Mumbai Indians, Qualifier 1, Indian Premier League 2026',
+      teams: ['Chennai Super Kings', 'Mumbai Indians'],
+      dateTimeGMT: '2026-05-26T14:00:00',
+      matchEnded: false,
+      status: 'Mumbai Indians won the toss and elected to bowl',
+    },
+    // Not an IPL match: filtered out of the schedule, but it still tells us the feed reports tosses.
+    { id: 'i1', name: 'India vs Australia, 2nd Test', teams: ['India', 'Australia'], status: 'Australia won the toss and elected to bat' },
+    { id: 'i2', name: 'England vs South Africa, 1st ODI', teams: ['England', 'South Africa'], status: 'Match not started' },
+  ];
+  const schedule = await getEffectiveSchedule();
+  const q1 = schedule.find((m) => m.team1 === 'csk' && m.team2 === 'mi' && m.date === '2026-05-26');
+  assert.ok(q1, 'the playoff fixture is in the schedule');
+  assert.equal(q1.stage, 'qualifier1');
+  assert.equal(q1.tossWinner, 'mi');
+  assert.equal(q1.suggestedResult, null, 'a toss is not a result');
+  const check = getLiveDiagnostics().tossCheck;
+  assert.equal(check.currentMatches, 3);
+  assert.equal(check.withToss, 2);
+  assert.match(check.example, /won the toss/);
 });

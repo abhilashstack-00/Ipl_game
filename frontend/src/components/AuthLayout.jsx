@@ -6,9 +6,9 @@ import { Alert, Spinner } from './UI'
 
 // The order a game actually goes in, so the numbers mean something.
 const RULES = [
-  ['Pick a home team', 'You and your opponent each take one IPL team for free.'],
+  ['Pick a home team', 'You and your opponent each take one IPL team for free. It earns extra points when it wins and if it reaches the playoffs.'],
   ['Bid for the rest', 'Each of you has 100 credits for the other eight teams, five teams each. You both see every bid.'],
-  ['Score all season', 'When one of your teams plays one of theirs, the real result decides it: a win is 2 points, no result 1 each.'],
+  ['Score all season', 'When one of your teams plays one of theirs, the real result decides it: a win is 2 points (4 in the playoffs, 6 in the final), no result half that each.'],
 ]
 
 // "Try as guest": play straight away with a temporary account, no sign-up.

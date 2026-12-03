@@ -7,7 +7,7 @@ import { InviteCodeBox, Alert, Spinner, PageHeader, SectionHeading, GuestNotice 
 
 const STEPS = [
   ['Start a game', 'Find an opponent online, play the computer, or send an invite code to a friend.'],
-  ['Pick a home team', 'Each of you takes one team for free. First come, first served.'],
+  ['Pick a home team', 'Each of you takes one team for free. First come, first served. It earns 1 extra point every time it wins, and 3 if it reaches the playoffs.'],
   ['Auction', 'The other teams come up one at a time and you both see every bid. Beat the highest bid to take the lead; each new bid gives the other side 10 seconds to answer. Pass to drop out. 100 credits, five teams each. Each team has a guide price, a rough value rather than a minimum: bids can go lower or higher. Teams nobody bid on get one more chance at the end, and once one of you has five, the rest go to the other at guide price.'],
   ['Play the season', 'Points come from the real IPL results whenever your teams play theirs.'],
 ]
@@ -306,11 +306,17 @@ export default function LobbyPage() {
           <table className="w-full text-sm">
             <tbody className="divide-rows border-y border-line">
               <tr><td className="py-2.5">Your team beats theirs</td><td className="py-2.5 text-right"><span className="tag-win score text-sm">+2</span></td></tr>
-              <tr><td className="py-2.5">Tie or no result</td><td className="py-2.5 text-right"><span className="tag-draw score text-sm">+1 each</span></td></tr>
+              <tr><td className="py-2.5">…in a playoff, or in the final</td><td className="py-2.5 text-right whitespace-nowrap"><span className="tag-win score text-sm">+4</span> <span className="tag-win score text-sm">+6</span></td></tr>
+              <tr><td className="py-2.5">Tie or no result</td><td className="py-2.5 text-right"><span className="tag-draw score text-sm">half each</span></td></tr>
               <tr><td className="py-2.5">Your team loses</td><td className="py-2.5 text-right"><span className="tag-neutral score text-sm">0</span></td></tr>
+              <tr><td className="py-2.5">Your home team wins</td><td className="py-2.5 text-right"><span className="tag-accent score text-sm">+1 more</span></td></tr>
+              <tr><td className="py-2.5">Your home team reaches the playoffs</td><td className="py-2.5 text-right"><span className="tag-accent score text-sm">+3</span></td></tr>
             </tbody>
           </table>
           <p className="text-sm text-ink-2 mt-4">
+            Pick your home team with care: it's free, and it earns extra points when it wins and if it reaches the playoffs.
+          </p>
+          <p className="text-sm text-ink-2 mt-2">
             If you own both teams in a match, you pick which side you play before match day and your opponent gets the other.
             No free points.
           </p>

@@ -36,19 +36,45 @@ export function matchState(match) {
   return 'upcoming'
 }
 
-// Points each player got from a processed match, from this player's point of view.
-export function pointsForMatch(match, myId) {
-  if (!match.processed || !match.result) return null
-  if (match.result.isDraw) return { me: 1, them: 1 }
-  const owners = sideOwners(match)
-  const winnerUser = owners[match.result.winner]
-  if (!winnerUser) return null
-  return winnerUser === myId ? { me: 2, them: 0 } : { me: 0, them: 2 }
+const STAGE_LABELS = { qualifier1: 'Qualifier 1', eliminator: 'Eliminator', qualifier2: 'Qualifier 2', final: 'Final' }
+
+// "Qualifier 1", "Final" and so on; null for a league match.
+export function stageLabel(match) {
+  return STAGE_LABELS[match?.stage] || null
 }
 
-// This game's score, worked out from this game's processed matches. (The users table keeps
-// lifetime totals across games, so it isn't used for the in-game score.)
-export function sessionScore(matches, myId) {
+// What a win is worth in this match (the server decides; this only describes it).
+export function winPoints(match, rulesVersion = 1) {
+  if (rulesVersion < 2) return 2
+  if (match?.stage === 'final') return 6
+  return STAGE_LABELS[match?.stage] ? 4 : 2
+}
+
+// Points each player got from a processed match, from this player's point of view, as sent by
+// the server (the result plus that match's toss and home-team bonuses), and how it went for you.
+export function pointsForMatch(match, myId) {
+  if (!match.processed || !match.result) return null
+  const owners = sideOwners(match)
+  const winnerUser = match.result.isDraw ? null : owners[match.result.winner]
+  if (!match.result.isDraw && !winnerUser) return null
+  const outcome = match.result.isDraw ? 'drawn' : winnerUser === myId ? 'won' : 'lost'
+  if (!match.points) {
+    // Older server: 2 for a win, 1 each for no result.
+    if (outcome === 'drawn') return { me: 1, them: 1, outcome }
+    return outcome === 'won' ? { me: 2, them: 0, outcome } : { me: 0, them: 2, outcome }
+  }
+  let me = 0
+  let them = 0
+  for (const [userId, n] of Object.entries(match.points)) {
+    if (userId === myId) me += n
+    else them += n
+  }
+  return { me, them, outcome }
+}
+
+// This game's score, worked out from this game's processed matches plus the bonuses that aren't
+// tied to one match (a home team reaching the playoffs). It adds up to the server's score.
+export function sessionScore(matches, myId, bonuses = []) {
   const s = { me: 0, them: 0, won: 0, lost: 0, drawn: 0, played: 0 }
   for (const m of matches || []) {
     const p = pointsForMatch(m, myId)
@@ -56,9 +82,14 @@ export function sessionScore(matches, myId) {
     s.me += p.me
     s.them += p.them
     s.played += 1
-    if (p.me === 2) s.won += 1
-    else if (p.them === 2) s.lost += 1
+    if (p.outcome === 'won') s.won += 1
+    else if (p.outcome === 'lost') s.lost += 1
     else s.drawn += 1
+  }
+  for (const b of bonuses || []) {
+    if (b.kind !== 'home-playoffs') continue
+    if (b.userId === myId) s.me += b.points
+    else s.them += b.points
   }
   return s
 }

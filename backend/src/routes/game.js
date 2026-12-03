@@ -8,6 +8,7 @@ const { getEffectiveSchedule, getLiveDiagnostics } = require('../services/liveSc
 const computer = require('../services/computerPlayer');
 const { createMatchmaker } = require('../services/matchmaking');
 const { createRateLimiter } = require('../middleware/rateLimit');
+const scoring = require('../services/scoring');
 
 const router = express.Router();
 const MAX_TEAMS = 5;
@@ -20,6 +21,9 @@ const TEST_ROUND_SECONDS = Number.parseInt(process.env.TEST_ROUND_SECONDS || '',
 const TEST_TIMING = ALLOW_TEST_HELPER && TEST_ROUND_SECONDS >= 1 && TEST_ROUND_SECONDS <= 20;
 const AUCTION_OPEN_SECONDS = TEST_TIMING ? TEST_ROUND_SECONDS : 15;
 const BID_EXTENSION_SECONDS = TEST_TIMING ? TEST_ROUND_SECONDS : 10;
+// +1 for winning the toss is paid only when TOSS_POINTS=true. It stays off on the live site until
+// the live feed is confirmed to report the toss reliably.
+const TOSS_POINTS_ON = (process.env.TOSS_POINTS || '').trim().toLowerCase() === 'true';
 
 // ---------------------------------------------------------------------------
 // Input validation helpers. Every client value is untrusted.
@@ -110,14 +114,32 @@ function teamCount(sessionId, userId) {
 
 // The only sources of match outcomes: the static seed / live provider (liveScores.js),
 // then an admin-entered official result. Clients never supply outcomes.
+// The stage and the toss come from the same trusted sources: the schedule or the live feed first,
+// then an admin. A toss is saved the first time it's seen, because the feed only reports it
+// while the match is on.
 async function getTrustedSchedule() {
   const schedule = await getEffectiveSchedule();
   const official = new Map(db.prepare('SELECT * FROM official_results').all().map(r => [r.match_id, r]));
+  const adminStage = new Map(db.prepare('SELECT match_id, stage FROM official_match_info').all().map(r => [r.match_id, r.stage]));
+  const tosses = new Map(db.prepare('SELECT match_id, toss_winner FROM match_tosses').all().map(r => [r.match_id, r.toss_winner]));
+
+  const newTosses = schedule.filter(m => m.tossWinner && !tosses.has(m.id) && (m.tossWinner === m.team1 || m.tossWinner === m.team2));
+  if (newTosses.length) {
+    const save = db.prepare('INSERT OR IGNORE INTO match_tosses (match_id, toss_winner, source) VALUES (?, ?, ?)');
+    db.transaction(() => { for (const m of newTosses) save.run(m.id, m.tossWinner, m.source || 'feed'); })();
+    for (const m of newTosses) tosses.set(m.id, m.tossWinner);
+  }
+
   return schedule.map((m) => {
-    if (extractOutcome(m)) return m;
+    const known = {
+      ...m,
+      stage: m.stage || adminStage.get(m.id) || 'league',
+      tossWinner: tosses.get(m.id) || null,
+    };
+    if (extractOutcome(known)) return known;
     const o = official.get(m.id);
-    if (!o) return m;
-    return { ...m, result: o.is_draw ? { isDraw: true, method: 'admin' } : { winner: o.winner_team, method: 'admin' } };
+    if (!o) return known;
+    return { ...known, result: o.is_draw ? { isDraw: true, method: 'admin' } : { winner: o.winner_team, method: 'admin' } };
   });
 }
 
@@ -430,6 +452,7 @@ function getSessionState(sessionId, userId) {
       inviteCode: session.invite_code,
       vsComputer: !!session.bot_difficulty,
       difficulty: session.bot_difficulty || null,
+      rulesVersion: session.rules_version || 1,
     },
     players: playersWithTeams,
     processedMatchIds: processedMatches,
@@ -452,8 +475,34 @@ function getSessionState(sessionId, userId) {
 
 // winnerTeamId / isDraw must come from getTrustedSchedule(), never from a request.
 // Wrapped in a transaction: points, stats and the result row commit together or not at all.
+// Pays a bonus once: the (session, kind, ref) primary key makes a second payment a no-op.
+// Must run inside a transaction. Returns true when the bonus was paid now.
+function payBonus(sessionId, kind, ref, userId, points) {
+  const paid = db.prepare(`
+    INSERT OR IGNORE INTO session_bonuses (session_id, kind, ref, user_id, points) VALUES (?, ?, ?, ?, ?)
+  `).run(sessionId, kind, ref, userId, points).changes;
+  if (!paid) return false;
+  db.prepare('UPDATE session_players SET points = points + ? WHERE session_id = ? AND user_id = ?').run(points, sessionId, userId);
+  return true;
+}
+
+// The player who plays each side of a match in this game: the owner, or for a match where one
+// player owns both teams, the chosen side and the opponent. null when it isn't settled yet.
+function sidePlayers(sessionId, match) {
+  const owners = new Map(db.prepare('SELECT team_id, user_id FROM team_ownerships WHERE session_id = ? AND team_id IN (?, ?)')
+    .all(sessionId, match.team1, match.team2).map(r => [r.team_id, r.user_id]));
+  const o1 = owners.get(match.team1);
+  const o2 = owners.get(match.team2);
+  if (!o1 || !o2) return null;
+  if (o1 !== o2) return { [match.team1]: o1, [match.team2]: o2 };
+  const choice = db.prepare('SELECT * FROM match_choices WHERE session_id = ? AND match_id = ?').get(sessionId, match.id);
+  if (!choice) return null;
+  const other = choice.chosen_team_id === match.team1 ? match.team2 : match.team1;
+  return { [choice.chosen_team_id]: choice.chosen_user_id, [other]: choice.opponent_user_id };
+}
+
 const applyMatchResultToSession = db.transaction(function applyMatchResultTx({ sessionId, match, winnerTeamId, isDraw, actorUserId, strictChoice = true }) {
-  const sessionRow = db.prepare('SELECT status FROM game_sessions WHERE id = ?').get(sessionId);
+  const sessionRow = db.prepare('SELECT status, rules_version FROM game_sessions WHERE id = ?').get(sessionId);
   if (!sessionRow) return { ok: false, code: 'session-not-found', error: 'Session not found' };
   if (sessionRow.status !== 'active') return { ok: false, code: 'not-active', error: 'Season has not started for this session' };
 
@@ -464,94 +513,86 @@ const applyMatchResultToSession = db.transaction(function applyMatchResultTx({ s
     return { ok: false, code: 'invalid-winner', error: 'Invalid winner team for this match' };
   }
 
-  const state = getSessionState(sessionId, actorUserId);
-  if (!state) return { ok: false, code: 'session-not-found', error: 'Session not found' };
+  const owners = db.prepare('SELECT team_id, user_id FROM team_ownerships WHERE session_id = ? AND team_id IN (?, ?)')
+    .all(sessionId, match.team1, match.team2);
+  if (owners.length < 2) return { ok: false, code: 'owners-missing', error: 'Both teams must be owned by players' };
 
-  const allOwnedTeams = state.players.flatMap(p => p.teams.map(t => ({ teamId: t.teamId, userId: p.id })));
-  const t1Owner = allOwnedTeams.find(o => o.teamId === match.team1);
-  const t2Owner = allOwnedTeams.find(o => o.teamId === match.team2);
-
-  if (!t1Owner || !t2Owner) {
-    return { ok: false, code: 'owners-missing', error: 'Both teams must be owned by players' };
-  }
-
-  const bothSameUser = t1Owner.userId === t2Owner.userId;
-  const matchChoice = bothSameUser
-    ? db.prepare('SELECT * FROM match_choices WHERE session_id = ? AND match_id = ?').get(sessionId, match.id)
-    : null;
-
-  if (bothSameUser && strictChoice && !matchChoice) {
-    return { ok: false, code: 'choice-required', error: 'Choose a team first' };
-  }
-
-  // Auto-processing skips same-user contests until a choice is made.
-  if (bothSameUser && !matchChoice) {
+  const bothSameUser = owners[0].user_id === owners[1].user_id;
+  const sides = sidePlayers(sessionId, match);
+  if (!sides) {
+    // Same owner, no side picked yet. Auto-processing waits for the choice.
+    if (strictChoice) return { ok: false, code: 'choice-required', error: 'Choose a team first' };
     return { ok: false, code: 'skipped-choice-missing', error: 'Waiting for team choice' };
   }
 
-  let winnerId;
-  let loserId;
-  let winnerTeam;
-  let loserTeam;
-  let pointsW;
-  let pointsL;
+  const rulesVersion = sessionRow.rules_version || 1;
+  const points = scoring.matchPoints(match.stage, rulesVersion);
+  const addResult = db.prepare(`
+    UPDATE session_players SET points = points + ?, wins = wins + ?, losses = losses + ?, draws = draws + ?,
+      matches_played = matches_played + 1
+    WHERE session_id = ? AND user_id = ?
+  `);
 
-  if (bothSameUser) {
-    const chosenTeamId = matchChoice.chosen_team_id;
-    const chosenUserId = matchChoice.chosen_user_id;
-    const opponentUserId = matchChoice.opponent_user_id;
-    const effectiveWinnerTeam = isDraw ? match.team1 : winnerTeamId;
-    const loserTeamId = effectiveWinnerTeam === match.team1 ? match.team2 : match.team1;
-    const actualWinnerUserId = isDraw
-      ? chosenUserId
-      : (effectiveWinnerTeam === chosenTeamId ? chosenUserId : opponentUserId);
-    const actualLoserUserId = isDraw
-      ? opponentUserId
-      : (actualWinnerUserId === chosenUserId ? opponentUserId : chosenUserId);
-
-    winnerId = actualWinnerUserId;
-    loserId = actualLoserUserId;
-    winnerTeam = effectiveWinnerTeam;
-    loserTeam = loserTeamId;
-
-    if (isDraw) {
-      pointsW = 1;
-      pointsL = 1;
-      db.prepare('UPDATE session_players SET points = points + 1, draws = draws + 1, matches_played = matches_played + 1 WHERE session_id = ? AND user_id = ?').run(sessionId, chosenUserId);
-      db.prepare('UPDATE session_players SET points = points + 1, draws = draws + 1, matches_played = matches_played + 1 WHERE session_id = ? AND user_id = ?').run(sessionId, opponentUserId);
-    } else {
-      pointsW = 2;
-      pointsL = 0;
-      db.prepare('UPDATE session_players SET points = points + 2, wins = wins + 1, matches_played = matches_played + 1 WHERE session_id = ? AND user_id = ?').run(sessionId, actualWinnerUserId);
-      db.prepare('UPDATE session_players SET losses = losses + 1, matches_played = matches_played + 1 WHERE session_id = ? AND user_id = ?').run(sessionId, actualLoserUserId);
-    }
-  } else if (isDraw) {
-    pointsW = 1;
-    pointsL = 1;
-    winnerId = t1Owner.userId;
-    loserId = t2Owner.userId;
-    winnerTeam = match.team1;
-    loserTeam = match.team2;
-    db.prepare('UPDATE session_players SET points = points + 1, draws = draws + 1, matches_played = matches_played + 1 WHERE session_id = ? AND user_id = ?').run(sessionId, t1Owner.userId);
-    db.prepare('UPDATE session_players SET points = points + 1, draws = draws + 1, matches_played = matches_played + 1 WHERE session_id = ? AND user_id = ?').run(sessionId, t2Owner.userId);
-  } else {
-    const loserTeamId = winnerTeamId === match.team1 ? match.team2 : match.team1;
-    winnerId = allOwnedTeams.find(o => o.teamId === winnerTeamId)?.userId;
-    loserId = allOwnedTeams.find(o => o.teamId === loserTeamId)?.userId;
-    winnerTeam = winnerTeamId;
-    loserTeam = loserTeamId;
-    pointsW = 2;
-    pointsL = 0;
-    db.prepare('UPDATE session_players SET points = points + 2, wins = wins + 1, matches_played = matches_played + 1 WHERE session_id = ? AND user_id = ?').run(sessionId, winnerId);
-    db.prepare('UPDATE session_players SET losses = losses + 1, matches_played = matches_played + 1 WHERE session_id = ? AND user_id = ?').run(sessionId, loserId);
-  }
+  // For a no-result, "winner" is just the first side; both get the same points.
+  const winnerTeam = isDraw ? match.team1 : winnerTeamId;
+  const loserTeam = winnerTeam === match.team1 ? match.team2 : match.team1;
+  const winnerId = sides[winnerTeam];
+  const loserId = sides[loserTeam];
+  const pointsW = isDraw ? points.noResult : points.win;
+  const pointsL = isDraw ? points.noResult : 0;
+  addResult.run(pointsW, isDraw ? 0 : 1, 0, isDraw ? 1 : 0, sessionId, winnerId);
+  addResult.run(pointsL, 0, isDraw ? 0 : 1, isDraw ? 1 : 0, sessionId, loserId);
 
   db.prepare(`
     INSERT INTO match_results (id, session_id, match_id, winner_team, loser_team, winner_user_id, loser_user_id, points_to_winner, points_to_loser, is_draw)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(uuidv4(), sessionId, match.id, winnerTeam, loserTeam, winnerId, loserId, pointsW, pointsL, isDraw ? 1 : 0);
 
-  return { ok: true, isDraw, matchId: match.id, winnerUserId: isDraw ? null : winnerId, winnerTeam, loserTeam, pointsW };
+  // Home team bonus: +1 when your home team wins for you. (In a match where you own both teams
+  // and played the other side, your home team won for your opponent, so nobody gets it.)
+  const bonuses = [];
+  if (rulesVersion >= 2 && !isDraw) {
+    const home = db.prepare('SELECT user_id FROM team_ownerships WHERE session_id = ? AND team_id = ? AND is_home_team = 1').get(sessionId, winnerTeam);
+    if (home && home.user_id === winnerId && payBonus(sessionId, 'home-win', match.id, winnerId, scoring.HOME_WIN_BONUS)) {
+      bonuses.push({ kind: 'home-win', userId: winnerId, teamId: winnerTeam, points: scoring.HOME_WIN_BONUS });
+    }
+  }
+
+  return { ok: true, isDraw, matchId: match.id, stage: match.stage || 'league', winnerUserId: isDraw ? null : winnerId, winnerTeam, loserTeam, pointsW, bonuses, bothSameUser };
+});
+
+// Bonuses that don't come with a result, for a game on rules version 2:
+//   - +3 once when your home team reaches the playoffs (it's in Qualifier 1 or the Eliminator);
+//   - +1 for the toss, to whoever played the team that won it, once the match has been scored
+//     (so the sides are settled). Only while TOSS_POINTS is on.
+// Inputs come from getTrustedSchedule() only. Each bonus is paid once (session_bonuses key).
+const applyGameBonuses = db.transaction(function applyGameBonusesTx(sessionId, effectiveSchedule) {
+  const sessionRow = db.prepare('SELECT status, rules_version FROM game_sessions WHERE id = ?').get(sessionId);
+  if (!sessionRow || sessionRow.status !== 'active' || (sessionRow.rules_version || 1) < 2) return [];
+  const paid = [];
+
+  const homeOwner = new Map(db.prepare('SELECT team_id, user_id FROM team_ownerships WHERE session_id = ? AND is_home_team = 1')
+    .all(sessionId).map(r => [r.team_id, r.user_id]));
+  for (const teamId of scoring.playoffTeams(effectiveSchedule)) {
+    const userId = homeOwner.get(teamId);
+    if (userId && payBonus(sessionId, 'home-playoffs', teamId, userId, scoring.HOME_PLAYOFF_BONUS)) {
+      paid.push({ kind: 'home-playoffs', userId, teamId, points: scoring.HOME_PLAYOFF_BONUS });
+    }
+  }
+
+  if (TOSS_POINTS_ON) {
+    const scored = new Set(db.prepare('SELECT match_id FROM match_results WHERE session_id = ?').all(sessionId).map(r => r.match_id));
+    const tossPaid = new Set(db.prepare("SELECT ref FROM session_bonuses WHERE session_id = ? AND kind = 'toss'").all(sessionId).map(r => r.ref));
+    for (const match of effectiveSchedule) {
+      if (!match.tossWinner || !scored.has(match.id) || tossPaid.has(match.id)) continue;
+      const sides = sidePlayers(sessionId, match);
+      const userId = sides?.[match.tossWinner];
+      if (userId && payBonus(sessionId, 'toss', match.id, userId, scoring.TOSS_POINTS)) {
+        paid.push({ kind: 'toss', userId, teamId: match.tossWinner, matchId: match.id, points: scoring.TOSS_POINTS });
+      }
+    }
+  }
+  return paid;
 });
 
 function extractOutcome(match) {
@@ -677,7 +718,7 @@ const createSessionTx = db.transaction((userId) => {
   if (existingSession) return existingSession.id;
 
   const id = uuidv4();
-  db.prepare('INSERT INTO game_sessions (id, status, invite_code, creator_id) VALUES (?, ?, ?, ?)').run(id, 'waiting', newInviteCode(), userId);
+  db.prepare('INSERT INTO game_sessions (id, status, invite_code, creator_id, rules_version) VALUES (?, ?, ?, ?, ?)').run(id, 'waiting', newInviteCode(), userId, scoring.RULES_VERSION);
   db.prepare('INSERT INTO session_players (session_id, user_id, credits) VALUES (?, ?, ?)').run(id, userId, STARTING_CREDITS);
   upsertAuctionState(id, { currentTeamIndex: 0, activeTeamId: null, roundEndsAt: null, status: 'pending' });
   return id;
@@ -707,8 +748,8 @@ const createComputerSessionTx = db.transaction((userId, difficulty) => {
   db.prepare("INSERT INTO users (id, username, password_hash, role) VALUES (?, ?, '!', 'bot')").run(botId, botName);
 
   const id = uuidv4();
-  db.prepare('INSERT INTO game_sessions (id, status, invite_code, creator_id, bot_difficulty) VALUES (?, ?, ?, ?, ?)')
-    .run(id, 'auction', newInviteCode(), userId, difficulty);
+  db.prepare('INSERT INTO game_sessions (id, status, invite_code, creator_id, bot_difficulty, rules_version) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(id, 'auction', newInviteCode(), userId, difficulty, scoring.RULES_VERSION);
   db.prepare('INSERT INTO session_players (session_id, user_id, credits) VALUES (?, ?, ?)').run(id, userId, STARTING_CREDITS);
   db.prepare('INSERT INTO session_players (session_id, user_id, credits) VALUES (?, ?, ?)').run(id, botId, STARTING_CREDITS);
   upsertAuctionState(id, { currentTeamIndex: 0, activeTeamId: null, roundEndsAt: null, status: 'pending' });
@@ -779,8 +820,8 @@ const createMatchedSessionTx = db.transaction((waitingUserId, newUserId) => {
     if (db.prepare(ACTIVE_SESSION_SQL).get(userId)) return { busyUserId: userId };
   }
   const id = uuidv4();
-  db.prepare('INSERT INTO game_sessions (id, status, invite_code, creator_id) VALUES (?, ?, ?, ?)')
-    .run(id, 'auction', newInviteCode(), waitingUserId);
+  db.prepare('INSERT INTO game_sessions (id, status, invite_code, creator_id, rules_version) VALUES (?, ?, ?, ?, ?)')
+    .run(id, 'auction', newInviteCode(), waitingUserId, scoring.RULES_VERSION);
   db.prepare('INSERT INTO session_players (session_id, user_id, credits) VALUES (?, ?, ?)').run(id, waitingUserId, STARTING_CREDITS);
   db.prepare('INSERT INTO session_players (session_id, user_id, credits) VALUES (?, ?, ?)').run(id, newUserId, STARTING_CREDITS);
   upsertAuctionState(id, { currentTeamIndex: 0, activeTeamId: null, roundEndsAt: null, status: 'pending' });
@@ -1132,18 +1173,32 @@ router.post('/debug/seed-session', authMiddleware, requireTestHelper, requireSes
   }
 });
 
-function announceAppliedResults(req, sessionId, applied) {
+const STAGE_LABEL = { qualifier1: 'Qualifier 1', eliminator: 'Eliminator', qualifier2: 'Qualifier 2', final: 'The final' };
+const plural = (n) => `${n} point${n === 1 ? '' : 's'}`;
+
+function bonusMessage(b) {
+  const name = usernameOf(b.userId);
+  if (b.kind === 'home-playoffs') return `${teamShort(b.teamId)} made the playoffs: ${name} gets ${plural(b.points)} for their home team`;
+  if (b.kind === 'home-win') return `${name} gets ${plural(b.points)} more: ${teamShort(b.teamId)} is their home team`;
+  return `${teamShort(b.teamId)} won the toss: ${name} gets ${plural(b.points)}`;
+}
+
+// Called after the write has committed. One message per result and per bonus.
+function announceAppliedResults(req, sessionId, applied, bonuses = []) {
   for (const r of applied) {
+    const stage = STAGE_LABEL[r.stage] ? `${STAGE_LABEL[r.stage]}: ` : '';
     const message = r.isDraw
-      ? `${teamShort(r.winnerTeam)} v ${teamShort(r.loserTeam)} ended without a winner: 1 point each`
-      : `${teamShort(r.winnerTeam)} won: ${usernameOf(r.winnerUserId)} gets ${r.pointsW} points`;
+      ? `${stage}${teamShort(r.winnerTeam)} v ${teamShort(r.loserTeam)} ended without a result: ${plural(r.pointsW)} each`
+      : `${stage}${teamShort(r.winnerTeam)} won: ${usernameOf(r.winnerUserId)} gets ${plural(r.pointsW)}`;
     broadcast(req, sessionId, 'match-result', {
       matchId: r.matchId,
       winnerName: r.isDraw ? null : usernameOf(r.winnerUserId),
-      points: r.isDraw ? 1 : r.pointsW,
+      points: r.pointsW,
       message,
     });
+    for (const b of r.bonuses || []) broadcast(req, sessionId, 'match-result', { matchId: r.matchId, points: b.points, message: bonusMessage(b) });
   }
+  for (const b of bonuses) broadcast(req, sessionId, 'match-result', { matchId: b.matchId || null, points: b.points, message: bonusMessage(b) });
 }
 
 // GET /api/game/matches/:sessionId
@@ -1157,7 +1212,8 @@ router.get('/matches/:sessionId', authMiddleware, requireSessionMember({ from: '
     if (req.gameSession.status === 'active') {
       fillAutomaticSideChoices(sessionId, effectiveSchedule);
       applied = autoApplyFinishedMatches({ sessionId, effectiveSchedule, actorUserId: req.user.id });
-      announceAppliedResults(req, sessionId, applied);
+      const bonuses = applyGameBonuses(sessionId, effectiveSchedule);
+      announceAppliedResults(req, sessionId, applied, bonuses);
     }
 
     const state = getSessionState(sessionId, req.user.id);
@@ -1168,6 +1224,21 @@ router.get('/matches/:sessionId', authMiddleware, requireSessionMember({ from: '
     const matchChoicesDb = db.prepare('SELECT * FROM match_choices WHERE session_id = ?').all(sessionId);
     const choiceByMatchId = new Map(matchChoicesDb.map(r => [r.match_id, r]));
     const allOwnedTeams = state.players.flatMap(p => p.teams.map(t => ({ teamId: t.teamId, userId: p.id, username: p.username })));
+    const bonusRows = db.prepare('SELECT kind, ref, user_id, points FROM session_bonuses WHERE session_id = ?').all(sessionId);
+
+    // Points each player got from one match: the result plus that match's toss and home-win bonuses.
+    const pointsByMatch = new Map();
+    const addPoints = (matchId, userId, n) => {
+      if (!userId || !n) return;
+      const row = pointsByMatch.get(matchId) || {};
+      row[userId] = (row[userId] || 0) + n;
+      pointsByMatch.set(matchId, row);
+    };
+    for (const r of matchResultsDb) {
+      addPoints(r.match_id, r.winner_user_id, r.points_to_winner);
+      addPoints(r.match_id, r.loser_user_id, r.points_to_loser);
+    }
+    for (const b of bonusRows) if (b.kind !== 'home-playoffs') addPoints(b.ref, b.user_id, b.points);
 
     const enrichedMatches = effectiveSchedule.map((m) => {
       const t1Owner = allOwnedTeams.find(o => o.teamId === m.team1);
@@ -1189,10 +1260,22 @@ router.get('/matches/:sessionId', authMiddleware, requireSessionMember({ from: '
           opponentUserId: choice.opponent_user_id,
         } : null,
         processed: !!processedResult,
+        points: processedResult ? (pointsByMatch.get(m.id) || {}) : null,
+        homeWinFor: bonusRows.find(b => b.kind === 'home-win' && b.ref === m.id)?.user_id || null,
+        tossFor: bonusRows.find(b => b.kind === 'toss' && b.ref === m.id)?.user_id || null,
       };
     });
 
-    res.json({ matches: enrichedMatches, results: matchResultsDb });
+    res.json({
+      matches: enrichedMatches,
+      results: matchResultsDb,
+      // Every bonus in this game, so the score adds up: per-match ones are also in matches[].points.
+      bonuses: bonusRows.map(b => ({ kind: b.kind, ref: b.ref, userId: b.user_id, points: b.points })),
+      rules: {
+        version: req.gameSession.rules_version || 1,
+        tossPoints: TOSS_POINTS_ON && (req.gameSession.rules_version || 1) >= 2,
+      },
+    });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Server error' });
@@ -1288,10 +1371,11 @@ router.post('/process-match', authMiddleware, requireSessionMember({ allowedStat
       return res.status(400).json({ error: result.error });
     }
 
-    announceAppliedResults(req, sessionId, [result]);
+    const bonuses = applyGameBonuses(sessionId, effectiveSchedule);
+    announceAppliedResults(req, sessionId, [result], bonuses);
     res.json({
       session: getSessionState(sessionId, req.user.id),
-      message: outcome.isDraw ? 'Draw! Both players get 1 point.' : 'Match processed! Winner gets 2 points.',
+      message: outcome.isDraw ? `No result: ${plural(result.pointsW)} each.` : `Match scored: the winner gets ${plural(result.pointsW)}.`,
     });
   } catch (err) {
     console.error(err);
@@ -1305,6 +1389,11 @@ router.get('/admin/matches', authMiddleware, requireAdmin, async (req, res) => {
   try {
     const today = todayUtc();
     const trusted = await getTrustedSchedule();
+    // Where each stage and toss came from, so the admin can see what still needs entering.
+    const raw = await getEffectiveSchedule();
+    const sourceStage = new Set(raw.filter(m => m.stage).map(m => m.id));
+    const stageSource = new Set(db.prepare('SELECT match_id FROM official_match_info').all().map(r => r.match_id));
+    const tossSource = new Map(db.prepare('SELECT match_id, source FROM match_tosses').all().map(r => [r.match_id, r.source]));
     const entered = new Map(db.prepare(`
       SELECT o.match_id, o.set_at, u.username AS set_by_name
       FROM official_results o LEFT JOIN users u ON u.id = o.set_by
@@ -1332,12 +1421,16 @@ router.get('/admin/matches', authMiddleware, requireAdmin, async (req, res) => {
         liveStatus: m.liveStatus || null,
         enteredBy: adminEntry?.set_by_name || null,
         enteredAt: adminEntry?.set_at || null,
+        stage: m.stage,
+        stageSource: stageSource.has(m.id) ? 'admin' : (m.stage === 'league' && !sourceStage.has(m.id) ? 'default' : 'schedule'),
+        tossWinner: m.tossWinner,
+        tossSource: tossSource.get(m.id) || null,
       };
     });
 
     // clientIp lets the admin check that rate limits see real client IPs behind Render's proxy.
     // backup: null when there is no Turso backup (the data is wiped on restart).
-    res.json({ today, matches, live: getLiveDiagnostics(), clientIp: req.ip || null, backup: db.backup ? db.backup.status() : null });
+    res.json({ today, matches, live: getLiveDiagnostics(), tossPoints: TOSS_POINTS_ON, clientIp: req.ip || null, backup: db.backup ? db.backup.status() : null });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Server error' });
@@ -1378,6 +1471,47 @@ router.post('/admin/match-result', authMiddleware, requireAdmin, allowFields(['m
   }
 });
 
+// POST /api/game/admin/match-info - admin enters a match's stage or toss winner when neither the
+// schedule nor the live feed has it. Like results, nothing already known can be overwritten.
+// stage: only before the match has a result, so a scored match never changes value.
+// toss: only on or after match day.
+router.post('/admin/match-info', authMiddleware, requireAdmin, allowFields(['matchId', 'stage', 'tossWinnerTeamId']), async (req, res) => {
+  try {
+    const { matchId, stage, tossWinnerTeamId } = req.body;
+    if (!isMatchId(matchId)) return res.status(400).json({ error: 'Invalid matchId' });
+    if (stage === undefined && tossWinnerTeamId === undefined) return res.status(400).json({ error: 'Send a stage or a toss winner' });
+    if (stage !== undefined && !scoring.isStage(stage)) return res.status(400).json({ error: `stage must be one of: ${scoring.STAGES.join(', ')}` });
+    if (tossWinnerTeamId !== undefined && !isTeamId(tossWinnerTeamId)) return res.status(400).json({ error: 'Invalid toss winner' });
+
+    const raw = (await getEffectiveSchedule()).find(m => m.id === matchId);
+    const match = (await getTrustedSchedule()).find(m => m.id === matchId);
+    if (!raw || !match) return res.status(404).json({ error: 'Match not found' });
+
+    if (stage !== undefined) {
+      if (raw.stage) return res.status(409).json({ error: 'The schedule already gives this match a stage' });
+      if (extractOutcome(match)) return res.status(409).json({ error: 'This match already has a result; its stage can no longer change' });
+      const inserted = db.prepare('INSERT INTO official_match_info (match_id, stage, set_by) VALUES (?, ?, ?) ON CONFLICT(match_id) DO NOTHING')
+        .run(matchId, stage, req.user.id).changes;
+      if (!inserted) return res.status(409).json({ error: 'A stage was already entered for this match' });
+    }
+    if (tossWinnerTeamId !== undefined) {
+      if (tossWinnerTeamId !== match.team1 && tossWinnerTeamId !== match.team2) {
+        return res.status(400).json({ error: 'The toss winner must be one of the two teams in this match' });
+      }
+      if (!match.date || match.date > todayUtc()) return res.status(409).json({ error: 'The toss happens on match day' });
+      const inserted = db.prepare("INSERT INTO match_tosses (match_id, toss_winner, source, set_by) VALUES (?, ?, 'admin', ?) ON CONFLICT(match_id) DO NOTHING")
+        .run(matchId, tossWinnerTeamId, req.user.id).changes;
+      if (!inserted) return res.status(409).json({ error: 'The toss is already recorded for this match' });
+    }
+
+    console.log(`[admin] ${req.user.username} set match info for ${matchId}: ${JSON.stringify({ stage, tossWinnerTeamId })}`);
+    res.json({ ok: true, matchId, stage: stage ?? match.stage, tossWinner: tossWinnerTeamId ?? match.tossWinner });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
 // GET /api/game/ipl-data
 router.get('/ipl-data', (req, res) => {
   res.json({ teams: IPL_TEAMS, matches: MATCH_SCHEDULE });
@@ -1401,3 +1535,9 @@ router.get('/live-status', authMiddleware, requireAdmin, async (req, res) => {
 module.exports = router;
 // Used by the expired-guest cleanup (services/guests.js), so it leaves games exactly like "Leave game".
 module.exports.leaveSessionTx = leaveSessionTx;
+// Shared with the season picks routes (routes/season.js), so both use the same trusted results and checks.
+module.exports.allowFields = allowFields;
+module.exports.getTrustedSchedule = getTrustedSchedule;
+module.exports.extractOutcome = extractOutcome;
+module.exports.requireTestHelper = requireTestHelper;
+module.exports.TOSS_POINTS_ON = TOSS_POINTS_ON;

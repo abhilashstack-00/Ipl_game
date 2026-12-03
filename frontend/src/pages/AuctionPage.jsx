@@ -91,6 +91,9 @@ export default function AuctionPage() {
 
   const vsComputer = !!session.session?.vsComputer
   const difficultyLabel = DIFFICULTY_LABELS[session.session?.difficulty] || ''
+  const homeBonus = (session.session?.rulesVersion || 1) >= 2
+    ? ' Your home team earns 1 extra point every time it wins, and 3 if it reaches the playoffs.'
+    : ''
   const myPlayer = session.players?.find(p => p.id === user?.id)
   const opponent = session.players?.find(p => p.id !== user?.id)
   const auction = session.auction || null
@@ -203,8 +206,8 @@ export default function AuctionPage() {
             ? (vsComputer ? 'Bidding is over. Start the season when you are ready.' : 'Bidding is over. Either of you can start the season.')
           : !myPlayer?.homeTeam
             ? (vsComputer
-                ? 'Pick one team for free before the bidding starts. The computer picks its own straight after you.'
-                : 'Pick one team for free before the bidding starts. First come, first served: a team your opponent already took is off the table.')
+                ? `Pick one team for free before the bidding starts. The computer picks its own straight after you.${homeBonus}`
+                : `Pick one team for free before the bidding starts. First come, first served: a team your opponent already took is off the table.${homeBonus}`)
           : lastChance
             ? 'These teams got no bids the first time round. This is their last chance; anything still unsold stays unsold.'
             : `Teams come up one at a time and you both see every bid. Beat the highest bid to take the lead; each new bid gives the other side ${auction?.extensionSeconds || 10} seconds to answer. Pass to drop out. When the clock runs out, the highest bid wins. A guide price is a rough value, not a minimum.`}

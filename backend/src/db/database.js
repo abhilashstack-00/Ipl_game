@@ -334,10 +334,95 @@ function init() {
     )
   `);
 
+  // Which points rules a game uses (services/scoring.js). Games created before Phase 5 stay on 1,
+  // so their scores never change; new games are created with the current version.
+  addColumn('game_sessions', 'rules_version', 'INTEGER NOT NULL DEFAULT 1');
+
+  db.exec(`
+    -- Extra points in a game on top of match points: 'toss' and 'home-win' (ref = match id) and
+    -- 'home-playoffs' (ref = team id). The primary key makes each bonus payable once per game.
+    CREATE TABLE IF NOT EXISTS session_bonuses (
+      session_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      ref TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      points INTEGER NOT NULL,
+      created_at INTEGER DEFAULT (strftime('%s','now')),
+      PRIMARY KEY (session_id, kind, ref),
+      FOREIGN KEY(session_id) REFERENCES game_sessions(id)
+    );
+
+    -- Who won each toss, saved the first time a trusted source reports it (the live feed's
+    -- status only says so while the match is on). Global, not per game. Never overwritten.
+    CREATE TABLE IF NOT EXISTS match_tosses (
+      match_id TEXT PRIMARY KEY,
+      toss_winner TEXT NOT NULL,
+      source TEXT NOT NULL,
+      set_by TEXT,
+      seen_at INTEGER DEFAULT (strftime('%s','now'))
+    );
+
+    -- A match's stage entered by an admin when neither the schedule nor the feed names it.
+    CREATE TABLE IF NOT EXISTS official_match_info (
+      match_id TEXT PRIMARY KEY,
+      stage TEXT NOT NULL,
+      set_by TEXT NOT NULL,
+      set_at INTEGER DEFAULT (strftime('%s','now')),
+      FOREIGN KEY(set_by) REFERENCES users(id)
+    );
+  `);
+
+  // Season picks (services/seasonRules.js). A leaderboard name the player chooses, so login names
+  // are never shown, and whether they want to be listed at all (off until they opt in).
+  addColumn('users', 'display_name', 'TEXT');
+  addColumn('users', 'show_on_leaderboard', 'INTEGER NOT NULL DEFAULT 0');
+  db.exec(`
+    -- Every saved squad. A squad counts from its effective_from date (the day after it was saved)
+    -- until a newer one takes effect, so old matches are always scored with the squad of the day.
+    -- Saving twice in one day replaces that day's row.
+    CREATE TABLE IF NOT EXISTS season_pick_versions (
+      user_id TEXT NOT NULL,
+      season TEXT NOT NULL,
+      effective_from TEXT NOT NULL,
+      teams TEXT NOT NULL,
+      captain TEXT NOT NULL,
+      saved_at INTEGER DEFAULT (strftime('%s','now')),
+      PRIMARY KEY (user_id, season, effective_from),
+      FOREIGN KEY(user_id) REFERENCES users(id)
+    );
+
+    -- Matches already scored for the season, once for the result and once for the toss (kind
+    -- 'result' | 'toss'), since a toss can be entered after the result. The primary key makes
+    -- each one happen once. entries = squads in force that day.
+    CREATE TABLE IF NOT EXISTS season_scored_matches (
+      season TEXT NOT NULL,
+      match_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      entries INTEGER NOT NULL,
+      scored_at INTEGER DEFAULT (strftime('%s','now')),
+      PRIMARY KEY (season, match_id, kind)
+    );
+
+    -- What each squad earned from each scored match; parts says why (JSON).
+    CREATE TABLE IF NOT EXISTS season_match_points (
+      season TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      match_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      points INTEGER NOT NULL,
+      parts TEXT NOT NULL,
+      PRIMARY KEY (season, user_id, match_id, kind),
+      FOREIGN KEY(user_id) REFERENCES users(id)
+    );
+    CREATE INDEX IF NOT EXISTS ix_season_match_points_user ON season_match_points(season, user_id);
+  `);
+
   // Database-level guarantees so a duplicate write fails even if an application check is missed.
   const uniqueIndexes = [
     ['ux_match_results_session_match', 'match_results(session_id, match_id)'],
     ['ux_team_ownerships_session_team', 'team_ownerships(session_id, team_id)'],
+    // Leaderboard names are unique whatever the letter case.
+    ['ux_users_display_name', 'users(display_name COLLATE NOCASE)'],
   ];
   for (const [name, target] of uniqueIndexes) {
     try {
