@@ -1,5 +1,6 @@
-// Season picks: one squad of 4 teams for the whole IPL season, scored from real results, with a
-// leaderboard of everyone who opts in. The rules are in services/seasonRules.js.
+// Season picks: one squad of 4 teams for the whole IPL season, scored from real results, plus
+// matchday predictions, with a leaderboard of everyone who opts in. The rules are in
+// services/seasonRules.js and services/predictionRules.js.
 //
 // Same security rules as the game routes: identity only from the JWT, bodies limited with
 // allowFields, results only from the trusted schedule, multi-step writes in a transaction.
@@ -10,6 +11,7 @@ const { IPL_TEAMS } = require('../db/iplData');
 const { authMiddleware } = require('../middleware/auth');
 const { isReservedUsername } = require('../services/guests');
 const rules = require('../services/seasonRules');
+const predictionRules = require('../services/predictionRules');
 const { createSeasonScorer } = require('../services/seasonScoring');
 const game = require('./game');
 
@@ -30,6 +32,88 @@ async function loadSeason() {
   const info = rules.seasonInfo(schedule, seasonToday());
   scorer.scoreSeason({ schedule, info, outcomeOf: extractOutcome, tossOn: TOSS_POINTS_ON });
   return { schedule, info };
+}
+
+// This season's matches in play order (date, then id).
+function seasonMatches(schedule, info) {
+  if (!info.year) return [];
+  return schedule
+    .filter(m => rules.isDate(m.date) && m.date.startsWith(info.year))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+}
+
+// Trusted outcomes of the season's matches played up to today: matchId -> { winner } | { isDraw }.
+function outcomesOf(matches, info) {
+  const outcomes = new Map();
+  for (const m of matches) {
+    if (m.date > info.today) continue;
+    const o = extractOutcome(m);
+    if (o?.isDraw) outcomes.set(m.id, { isDraw: true });
+    else if (o && (o.winnerTeamId === m.team1 || o.winnerTeamId === m.team2)) outcomes.set(m.id, { winner: o.winnerTeamId });
+  }
+  return outcomes;
+}
+
+function predictionsOf(userId, season, matchesById) {
+  return db.prepare('SELECT match_id, team_id FROM predictions WHERE user_id = ? AND season = ?').all(userId, season)
+    .filter(r => matchesById.has(r.match_id))
+    .map(r => ({ matchId: r.match_id, date: matchesById.get(r.match_id).date, teamId: r.team_id }));
+}
+
+// Prediction totals for every player, worked out again only when the set of results changes.
+// New predictions can only be for matches not played yet, so they never change a total until
+// that match's result arrives, which changes the key.
+let predictionCache = { key: null, totals: new Map() };
+function predictionTotals(season, matches, outcomes) {
+  const key = `${season}|${[...outcomes].map(([id, o]) => `${id}=${o.isDraw ? '-' : o.winner}`).join(',')}`;
+  if (predictionCache.key === key) return predictionCache.totals;
+  const byId = new Map(matches.map(m => [m.id, m]));
+  const perUser = new Map();
+  for (const r of db.prepare('SELECT user_id, match_id, team_id FROM predictions WHERE season = ?').all(season)) {
+    if (!outcomes.has(r.match_id) || !byId.has(r.match_id)) continue;
+    if (!perUser.has(r.user_id)) perUser.set(r.user_id, []);
+    perUser.get(r.user_id).push({ matchId: r.match_id, date: byId.get(r.match_id).date, teamId: r.team_id });
+  }
+  const totals = new Map();
+  for (const [userId, preds] of perUser) totals.set(userId, predictionRules.scorePredictions(preds, outcomes).total);
+  predictionCache = { key, totals };
+  return totals;
+}
+
+// The predictions page for one player: every match of the season with their pick, and totals.
+function predictionsState(user, schedule, info) {
+  const matches = seasonMatches(schedule, info);
+  const byId = new Map(matches.map(m => [m.id, m]));
+  const outcomes = outcomesOf(matches, info);
+  const mine = info.year ? predictionsOf(user.id, info.year, byId) : [];
+  const scored = predictionRules.scorePredictions(mine, outcomes);
+  const pickOf = new Map(mine.map(p => [p.matchId, p.teamId]));
+  // The match to feature: one still being played today, else the next one you can still predict.
+  const featured = matches.find(m => m.date === info.today && !outcomes.has(m.id))
+    || matches.find(m => predictionRules.isOpen(m, info.today))
+    || null;
+  return {
+    season: { year: info.year, phase: info.phase, today: info.today },
+    rules: { correct: predictionRules.CORRECT_POINTS, streakLength: predictionRules.STREAK_LENGTH, streakBonus: predictionRules.STREAK_BONUS },
+    points: { total: scored.total, correct: scored.correct, wrong: scored.wrong, streak: scored.streak, best: scored.best },
+    featuredId: featured ? featured.id : null,
+    matches: matches.map(m => {
+      const s = scored.perMatch.get(m.id);
+      return {
+        id: m.id,
+        date: m.date,
+        team1: m.team1,
+        team2: m.team2,
+        stage: m.stage,
+        venue: m.venue || null,
+        open: predictionRules.isOpen(m, info.today),
+        pick: pickOf.get(m.id) || null,
+        result: outcomes.get(m.id) || null,
+        status: s ? s.status : null,
+        points: s ? s.points : 0,
+      };
+    }),
+  };
 }
 
 function versionsOf(userId, season) {
@@ -223,33 +307,86 @@ router.post('/profile', authMiddleware, allowFields(['displayName', 'showOnLeade
   }
 });
 
-// GET /api/season/leaderboard
+// GET /api/season/predictions
+router.get('/predictions', authMiddleware, async (req, res) => {
+  try {
+    const { schedule, info } = await loadSeason();
+    res.json(predictionsState(req.user, schedule, info));
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// POST /api/season/predictions { matchId, teamId } - teamId null removes the prediction.
+// Open until 00:00 UTC on match day; after that the pick is fixed.
+router.post('/predictions', authMiddleware, allowFields(['matchId', 'teamId']), async (req, res) => {
+  try {
+    const { matchId, teamId } = req.body;
+    if (typeof matchId !== 'string' || !/^[A-Za-z0-9:_-]{1,128}$/.test(matchId)) return res.status(400).json({ error: 'Invalid matchId' });
+    if (teamId !== null && typeof teamId !== 'string') return res.status(400).json({ error: 'Invalid team' });
+    const { schedule, info } = await loadSeason();
+    const match = seasonMatches(schedule, info).find(m => m.id === matchId);
+    if (!match) return res.status(404).json({ error: 'Match not found' });
+    if (teamId !== null && teamId !== match.team1 && teamId !== match.team2) return res.status(400).json({ error: 'Pick one of the two teams in this match' });
+    if (!predictionRules.isOpen(match, info.today)) return res.status(409).json({ error: 'Predictions for this match closed at 00:00 UTC on match day.' });
+    if (teamId === null) {
+      db.prepare('DELETE FROM predictions WHERE user_id = ? AND match_id = ?').run(req.user.id, matchId);
+    } else {
+      db.prepare(`
+        INSERT INTO predictions (user_id, season, match_id, team_id) VALUES (?, ?, ?, ?)
+        ON CONFLICT (user_id, match_id) DO UPDATE SET team_id = excluded.team_id, saved_at = strftime('%s','now')
+      `).run(req.user.id, info.year, matchId, teamId);
+    }
+    res.json(predictionsState(req.user, schedule, info));
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// GET /api/season/leaderboard?by=total|picks|predictions
 // Ranked players who opted in, by display name only (no ids, no login names). Admins, the
-// computer and guests are never listed. Equal points share a rank (1, 2, 2, 4).
+// computer and guests are never listed. Each entry has season picks points, prediction points
+// and both added up; `by` chooses which one ranks the list (default: total). Equal points share
+// a rank (1, 2, 2, 4).
+const LEADERBOARD_VIEWS = ['total', 'picks', 'predictions'];
 router.get('/leaderboard', authMiddleware, async (req, res) => {
   try {
-    const { info } = await loadSeason();
-    if (!info.year) return res.json({ season: { year: null, phase: info.phase }, entries: [], listed: 0, me: null });
+    const by = req.query.by === undefined ? 'total' : req.query.by;
+    if (!LEADERBOARD_VIEWS.includes(by)) return res.status(400).json({ error: 'by must be total, picks or predictions' });
+    const { schedule, info } = await loadSeason();
+    if (!info.year) return res.json({ season: { year: null, phase: info.phase }, by, entries: [], listed: 0, me: null });
+    const matches = seasonMatches(schedule, info);
+    const predicted = predictionTotals(info.year, matches, outcomesOf(matches, info));
+    const picksTotals = new Map(db.prepare('SELECT user_id, SUM(points) AS points FROM season_match_points WHERE season = ? GROUP BY user_id')
+      .all(info.year).map(r => [r.user_id, r.points]));
+    const score = (userId) => {
+      const picks = picksTotals.get(userId) || 0;
+      const predictions = predicted.get(userId) || 0;
+      return { picks, predictions, total: picks + predictions };
+    };
     const rows = db.prepare(`
-      SELECT u.id, u.display_name AS name,
-        (SELECT COALESCE(SUM(p.points), 0) FROM season_match_points p WHERE p.season = ? AND p.user_id = u.id) AS points
-      FROM users u
+      SELECT u.id, u.display_name AS name FROM users u
       WHERE u.role = 'player' AND u.show_on_leaderboard = 1 AND u.display_name IS NOT NULL
-        AND EXISTS (SELECT 1 FROM season_pick_versions v WHERE v.user_id = u.id AND v.season = ?)
-      ORDER BY points DESC, u.display_name COLLATE NOCASE
-    `).all(info.year, info.year);
+        AND (EXISTS (SELECT 1 FROM season_pick_versions v WHERE v.user_id = u.id AND v.season = ?)
+          OR EXISTS (SELECT 1 FROM predictions p WHERE p.user_id = u.id AND p.season = ?))
+    `).all(info.year, info.year)
+      .map(r => ({ ...r, ...score(r.id) }))
+      .sort((a, b) => b[by] - a[by] || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
     let rank = 0;
     const ranked = rows.map((r, i) => {
-      if (i === 0 || r.points !== rows[i - 1].points) rank = i + 1;
-      return { rank, name: r.name, points: r.points, isMe: r.id === req.user.id };
+      if (i === 0 || r[by] !== rows[i - 1][by]) rank = i + 1;
+      return { rank, name: r.name, points: r[by], picks: r.picks, predictions: r.predictions, total: r.total, isMe: r.id === req.user.id };
     });
     const mine = ranked.find(r => r.isMe);
-    const myPoints = db.prepare('SELECT COALESCE(SUM(points), 0) AS points FROM season_match_points WHERE season = ? AND user_id = ?').get(info.year, req.user.id).points;
+    const myScore = score(req.user.id);
     res.json({
       season: { year: info.year, phase: info.phase },
+      by,
       entries: ranked.slice(0, LEADERBOARD_SIZE),
       listed: ranked.length,
-      me: { listed: Boolean(mine), rank: mine ? mine.rank : null, points: myPoints },
+      me: { listed: Boolean(mine), rank: mine ? mine.rank : null, points: myScore[by], ...myScore },
     });
   } catch (err) {
     console.error(err);

@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const { v4: uuidv4 } = require('uuid');
 const db = require('../db/database');
 const { authMiddleware, requireAdmin } = require('../middleware/auth');
-const { IPL_TEAMS, MATCH_SCHEDULE } = require('../db/iplData');
+const { IPL_TEAMS, MATCH_SCHEDULE, CURRENT_SEASON } = require('../db/iplData');
 const { getEffectiveSchedule, getLiveDiagnostics } = require('../services/liveScores');
 const computer = require('../services/computerPlayer');
 const { createMatchmaker } = require('../services/matchmaking');
@@ -141,6 +141,15 @@ async function getTrustedSchedule() {
     if (!o) return known;
     return { ...known, result: o.is_draw ? { isDraw: true, method: 'admin' } : { winner: o.winner_team, method: 'admin' } };
   });
+}
+
+// The trusted schedule limited to one game's season (game_sessions.season), so a game never sees
+// or scores another season's matches. Admin routes use the whole schedule.
+async function getSessionSchedule(sessionId) {
+  const schedule = await getTrustedSchedule();
+  const season = db.prepare('SELECT season FROM game_sessions WHERE id = ?').get(sessionId)?.season;
+  if (!season) return schedule;
+  return schedule.filter(m => typeof m.date === 'string' && m.date.startsWith(season));
 }
 
 function getAuctionState(sessionId) {
@@ -453,6 +462,7 @@ function getSessionState(sessionId, userId) {
       vsComputer: !!session.bot_difficulty,
       difficulty: session.bot_difficulty || null,
       rulesVersion: session.rules_version || 1,
+      season: session.season || null,
     },
     players: playersWithTeams,
     processedMatchIds: processedMatches,
@@ -718,7 +728,7 @@ const createSessionTx = db.transaction((userId) => {
   if (existingSession) return existingSession.id;
 
   const id = uuidv4();
-  db.prepare('INSERT INTO game_sessions (id, status, invite_code, creator_id, rules_version) VALUES (?, ?, ?, ?, ?)').run(id, 'waiting', newInviteCode(), userId, scoring.RULES_VERSION);
+  db.prepare('INSERT INTO game_sessions (id, status, invite_code, creator_id, rules_version, season) VALUES (?, ?, ?, ?, ?, ?)').run(id, 'waiting', newInviteCode(), userId, scoring.RULES_VERSION, CURRENT_SEASON);
   db.prepare('INSERT INTO session_players (session_id, user_id, credits) VALUES (?, ?, ?)').run(id, userId, STARTING_CREDITS);
   upsertAuctionState(id, { currentTeamIndex: 0, activeTeamId: null, roundEndsAt: null, status: 'pending' });
   return id;
@@ -748,8 +758,8 @@ const createComputerSessionTx = db.transaction((userId, difficulty) => {
   db.prepare("INSERT INTO users (id, username, password_hash, role) VALUES (?, ?, '!', 'bot')").run(botId, botName);
 
   const id = uuidv4();
-  db.prepare('INSERT INTO game_sessions (id, status, invite_code, creator_id, bot_difficulty, rules_version) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(id, 'auction', newInviteCode(), userId, difficulty, scoring.RULES_VERSION);
+  db.prepare('INSERT INTO game_sessions (id, status, invite_code, creator_id, bot_difficulty, rules_version, season) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(id, 'auction', newInviteCode(), userId, difficulty, scoring.RULES_VERSION, CURRENT_SEASON);
   db.prepare('INSERT INTO session_players (session_id, user_id, credits) VALUES (?, ?, ?)').run(id, userId, STARTING_CREDITS);
   db.prepare('INSERT INTO session_players (session_id, user_id, credits) VALUES (?, ?, ?)').run(id, botId, STARTING_CREDITS);
   upsertAuctionState(id, { currentTeamIndex: 0, activeTeamId: null, roundEndsAt: null, status: 'pending' });
@@ -820,8 +830,8 @@ const createMatchedSessionTx = db.transaction((waitingUserId, newUserId) => {
     if (db.prepare(ACTIVE_SESSION_SQL).get(userId)) return { busyUserId: userId };
   }
   const id = uuidv4();
-  db.prepare('INSERT INTO game_sessions (id, status, invite_code, creator_id, rules_version) VALUES (?, ?, ?, ?, ?)')
-    .run(id, 'auction', newInviteCode(), waitingUserId, scoring.RULES_VERSION);
+  db.prepare('INSERT INTO game_sessions (id, status, invite_code, creator_id, rules_version, season) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(id, 'auction', newInviteCode(), waitingUserId, scoring.RULES_VERSION, CURRENT_SEASON);
   db.prepare('INSERT INTO session_players (session_id, user_id, credits) VALUES (?, ?, ?)').run(id, waitingUserId, STARTING_CREDITS);
   db.prepare('INSERT INTO session_players (session_id, user_id, credits) VALUES (?, ?, ?)').run(id, newUserId, STARTING_CREDITS);
   upsertAuctionState(id, { currentTeamIndex: 0, activeTeamId: null, roundEndsAt: null, status: 'pending' });
@@ -1205,7 +1215,7 @@ function announceAppliedResults(req, sessionId, applied, bonuses = []) {
 router.get('/matches/:sessionId', authMiddleware, requireSessionMember({ from: 'params' }), async (req, res) => {
   try {
     const { sessionId } = req.params;
-    const effectiveSchedule = await getTrustedSchedule();
+    const effectiveSchedule = await getSessionSchedule(sessionId);
 
     // Results are applied only once the season is active, and only from trusted sources.
     let applied = [];
@@ -1319,7 +1329,7 @@ router.post('/match-choice', authMiddleware, requireSessionMember({ allowedStatu
     if (!isMatchId(matchId)) return res.status(400).json({ error: 'Invalid matchId' });
     if (!isTeamId(chosenTeamId)) return res.status(400).json({ error: 'Invalid team choice' });
 
-    const effectiveSchedule = await getTrustedSchedule();
+    const effectiveSchedule = await getSessionSchedule(sessionId);
     const match = effectiveSchedule.find(m => m.id === matchId);
     if (!match) return res.status(404).json({ error: 'Match not found' });
     if (chosenTeamId !== match.team1 && chosenTeamId !== match.team2) {
@@ -1349,7 +1359,7 @@ router.post('/process-match', authMiddleware, requireSessionMember({ allowedStat
     const { sessionId, matchId } = req.body;
     if (!isMatchId(matchId)) return res.status(400).json({ error: 'Invalid matchId' });
 
-    const effectiveSchedule = await getTrustedSchedule();
+    const effectiveSchedule = await getSessionSchedule(sessionId);
     const match = effectiveSchedule.find(m => m.id === matchId);
     if (!match) return res.status(404).json({ error: 'Match not found' });
 

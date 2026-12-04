@@ -150,3 +150,22 @@ test('playoff stage and toss are read from the feed, and the toss check counts e
   assert.equal(check.withToss, 2);
   assert.match(check.example, /won the toss/);
 });
+
+test('the newest IPL season is followed once it starts within a week', () => {
+  const filters = ['ipl', 'indian premier league'];
+  const rows = [
+    { id: 'wpl', name: "Women's Premier League 2027", startDate: '2027-02-10' },
+    { id: 'old', name: 'Indian Premier League 2026', startDate: '2026-03-28' },
+    { id: 'new', name: 'Indian Premier League 2027', startDate: '2027-03-26' },
+  ];
+  const pick = (today, list = rows) => _testing.pickSeries(list, filters, today)?.id;
+  assert.equal(pick('2026-12-04'), 'old', 'off-season: keep last season');
+  assert.equal(pick('2027-03-19'), 'new', 'a week before the first match');
+  assert.equal(pick('2027-05-01'), 'new');
+  // Order in the search results doesn't matter, and a missing startDate falls back to the year in the name.
+  assert.equal(pick('2027-04-01', [rows[2], { id: 'old2', name: 'Indian Premier League 2026' }]), 'new');
+  assert.equal(pick('2027-04-01', [{ id: 'nodate', name: 'Indian Premier League 2027' }, rows[1]]), 'nodate');
+  // Only upcoming seasons listed: the nearest one.
+  assert.equal(pick('2026-12-04', [rows[2], { id: 'later', name: 'Indian Premier League 2028', startDate: '2028-03-20' }]), 'new');
+  assert.equal(pick('2026-12-04', [rows[0]]), undefined, 'no IPL series at all');
+});

@@ -77,7 +77,15 @@ A second way to play, with no opponent to wait for. Pick 4 different teams withi
 
 A change counts from the next day's matches (00:00 UTC), and matches already played keep the squad you had that day. Change as often as you like before the season starts; after that, one team swap a week (Monday to Sunday, UTC). Changing the captain is not a swap. You can join mid-season.
 
-The leaderboard lists only players who choose to appear, by a leaderboard name that can't be a login name. Admins, the computer and guests are never listed; guests can try picks, which are deleted with the guest account. Between seasons the page says picks open when the next fixtures are out.
+### Matchday predictions
+
+Pick the winner of each match before 00:00 UTC on match day (you can change it until then). A right pick is +1, and every 5 right in a row adds +2 more. A wrong pick ends the streak; a match with no result doesn't. The Predictions tab features today's match, or the next one you can still predict.
+
+### Leaderboard
+
+The leaderboard ranks squad points and prediction points added up, or either one on its own. It lists only players who choose to appear, by a leaderboard name that can't be a login name. Admins, the computer and guests are never listed; guests can try picks and predictions, which are deleted with the guest account. Between seasons the page says picks open when the next fixtures are out.
+
+Each game belongs to one IPL season and only sees that season's matches, so a game left running never picks up the next season's fixtures.
 
 ### Pages
 
@@ -87,7 +95,7 @@ The leaderboard lists only players who choose to appear, by a leaderboard name t
 - **Dashboard:** score, next contest, your record and squad, recent results.
 - **Fixtures:** every match, filtered by contests, your teams or all; upcoming, waiting for a result, and played.
 - **Head-to-head:** you against your opponent, both squads and every contest so far.
-- **Season:** season picks, your points match by match, and the leaderboard.
+- **Season:** three tabs: your squad and its points match by match, matchday predictions, and the leaderboard.
 - **Admin** (admins only): enter an official result, a match's stage or a toss winner when the live feed has none (none of them can be changed once saved), and check the live feed's daily call count, whether it reports tosses, and the IP address the server sees for you.
 
 ---
@@ -176,7 +184,7 @@ Nothing built is committed. To build by hand (for example to test the production
 
 ## Testing
 
-`security-tests/attack.js` runs about 126 attack and functional checks against a local server and prints `SECURE` or `VULNERABLE` for each. Run it after any backend change. See [`security-tests/README.md`](security-tests/README.md) for the exact commands. It needs a throwaway database and test-only settings, so never run it against the live server.
+`security-tests/attack.js` runs about 135 attack and functional checks against a local server and prints `SECURE` or `VULNERABLE` for each. Run it after any backend change. See [`security-tests/README.md`](security-tests/README.md) for the exact commands. It needs a throwaway database and test-only settings, so never run it against the live server.
 
 Unit tests use Node's built-in test runner and need no server:
 
@@ -314,7 +322,9 @@ All game routes need `Authorization: Bearer <token>`. Routes that take a `sessio
 | GET | `/api/season/me` | Season dates, your squad, swaps left this week, your points match by match |
 | POST | `/api/season/picks` | Save your squad (`teams`: 4 team ids, `captain`); counts from tomorrow |
 | POST | `/api/season/profile` | Your leaderboard name (`displayName`) and whether you're listed (`showOnLeaderboard`) |
-| GET | `/api/season/leaderboard` | Top 100 listed players by leaderboard name, and your own position |
+| GET | `/api/season/predictions` | Every match of the season with your pick, the result and points; the featured match |
+| POST | `/api/season/predictions` | Pick a winner (`matchId`, `teamId`; `null` removes it) until 00:00 UTC on match day |
+| GET | `/api/season/leaderboard` | Top 100 listed players by leaderboard name, and your own position. `?by=total` (default), `picks` or `predictions` |
 
 The client never sends a match winner; results only come from the schedule, the live feed or an admin.
 

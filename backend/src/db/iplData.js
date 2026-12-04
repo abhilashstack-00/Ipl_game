@@ -45,4 +45,12 @@ const MATCH_SCHEDULE = [
   { id: 'm30', team1: 'gt',   team2: 'mi',   date: '2026-04-20', venue: 'Narendra Modi Stadium, Ahmedabad', result: null },
 ];
 
-module.exports = { IPL_TEAMS, MATCH_SCHEDULE };
+// Match ids must be unique across seasons: official results, tosses and season points are stored
+// by match id. Give a new season's static fixtures their own ids (e.g. '2027-m01'); a unit test
+// (test/iplData.test.js) checks this.
+
+// The season new games belong to: the latest year in the static schedule. Loading the 2027
+// fixtures here (Phase 6) makes new games 2027 games; games already created keep their season.
+const CURRENT_SEASON = MATCH_SCHEDULE.map(m => m.date.slice(0, 4)).sort().pop();
+
+module.exports = { IPL_TEAMS, MATCH_SCHEDULE, CURRENT_SEASON };

@@ -126,6 +126,31 @@ function parseWinner(match) {
   return resolveTeamId(winnerFromStatus);
 }
 
+// When a season starts, roughly. Used when a series row has no usable startDate.
+const SEASON_START_GUESS = '-03-15';
+
+// Which IPL series to follow when the search lists several seasons (say 2026 and 2027).
+// The newest season that has started, or starts within a week, so a new season takes over just
+// before its first match and last season's results stay available until then. If none has
+// started yet, the oldest upcoming one. Rows without a date or year come last.
+function pickSeries(rows, filters, today) {
+  const soon = new Date(`${today}T00:00:00Z`);
+  soon.setUTCDate(soon.getUTCDate() + 7);
+  const cutoff = soon.toISOString().slice(0, 10);
+  const candidates = (rows || [])
+    .filter((row) => row?.id && filters.some((keyword) => normalize(`${row.name || ''} ${row.series || ''}`).includes(keyword)))
+    .map((row) => {
+      const start = /^\d{4}-\d{2}-\d{2}/.test(row.startDate || '') ? row.startDate.slice(0, 10) : null;
+      const year = /\b(20\d{2})\b/.exec(row.name || '')?.[1];
+      return { row, start: start || (year ? `${year}${SEASON_START_GUESS}` : '') };
+    });
+  const dated = candidates.filter((c) => c.start).sort((a, b) => b.start.localeCompare(a.start));
+  const started = dated.find((c) => c.start <= cutoff);
+  if (started) return started.row;
+  if (dated.length) return dated[dated.length - 1].row;
+  return candidates[0]?.row || null;
+}
+
 function getSeriesFilters() {
   const rawSeriesFilter = (process.env.LIVE_SERIES_FILTER || 'ipl,indian premier league').trim();
   const baseFilters = rawSeriesFilter
@@ -241,10 +266,7 @@ async function fetchCricApiMatches() {
   if (!series.id || clock() - series.ts >= SERIES_ID_TTL_MS) {
     const seriesPayload = await fetchJson(`https://api.cricapi.com/v1/series?apikey=${encodeURIComponent(key)}&offset=0&search=${encodeURIComponent('Indian Premier League')}`);
     const seriesRows = Array.isArray(seriesPayload?.data) ? seriesPayload.data : [];
-    const targetSeries = seriesRows.find((row) => {
-      const haystack = normalize(`${row?.name || ''} ${row?.series || ''}`);
-      return seriesFilters.some((keyword) => haystack.includes(keyword));
-    });
+    const targetSeries = pickSeries(seriesRows, seriesFilters, new Date(clock()).toISOString().slice(0, 10));
     // Not listed yet (e.g. before the season): look again on the next refresh.
     series = targetSeries?.id ? { id: targetSeries.id, ts: clock() } : { id: null, ts: 0 };
   }
@@ -410,6 +432,7 @@ module.exports = {
   // For unit tests only: reset module state and control the clock.
   _testing: {
     reset: resetState,
+    pickSeries,
     setClock: (fn) => { clock = fn; },
   },
 };

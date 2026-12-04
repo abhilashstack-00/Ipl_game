@@ -369,6 +369,11 @@ async function register(name) {
 
     r = await call('GET', '/season/me');
     record('Season picks need a login', r.status === 401, `HTTP ${r.status}`);
+    r = await call('GET', '/season/predictions');
+    record('Predictions need a login', r.status === 401, `HTTP ${r.status}`);
+    const gameSeason = seeded.data.session.session.season;
+    record('[functional] A new game belongs to the current season, and only sees its matches',
+      /^\d{4}$/.test(gameSeason || '') && ms.data.matches.every((m) => m.date.startsWith(gameSeason)), `season ${gameSeason}, ${ms.data.matches.length} matches`);
     await setToday(null);
     let me = await call('GET', '/season/me', C.token);
     const season = me.data?.season || {};
@@ -407,8 +412,31 @@ async function register(name) {
     r = await call('POST', '/season/profile', SG.token, { displayName: `Guest ${tag}`, showOnLeaderboard: true });
     record('A guest cannot join the leaderboard', r.status === 403, `HTTP ${r.status} ${r.data?.error || ''}`);
 
+    // Matchday predictions, made before the season (test playoff fixtures, if present).
+    const predict = (token, matchId, teamId, extra = {}) => call('POST', '/season/predictions', token, { matchId, teamId, ...extra });
+    if (pm('test_q1')) {
+      const picksMade = [
+        await predict(C.token, 'test_q1', 'mi'), // right
+        await predict(C.token, 'test_el', 'rcb'), // wrong
+        await predict(C.token, 'test_q2', 'csk'), // no result
+        await predict(C.token, 'test_final', 'csk'), // right
+      ].map((x) => x.status);
+      record('[functional] Predictions can be made before match day', picksMade.every((st) => st === 200), `HTTP ${picksMade.join(', ')}`);
+      const badPredictions = [
+        (await predict(C.token, 'test_q1', 'rcb')).status, // not in this match
+        (await predict(C.token, 'no_such_match', 'csk')).status,
+        (await predict(C.token, 'test_q1', 'mi', { userId: B.user.id })).status,
+      ];
+      record('Bad predictions are refused (team not playing, unknown match, extra fields)',
+        badPredictions[0] === 400 && badPredictions[1] === 404 && badPredictions[2] === 400, `HTTP ${badPredictions.join(', ')}`);
+      r = await call('GET', '/season/predictions', B.token);
+      record('Predictions are private to each player', r.status === 200 && r.data.matches.every((m) => m.pick === null), `HTTP ${r.status}`);
+    }
+
     // During the season: one swap a week.
     await setToday(addDays(season.firstDate, 1));
+    r = await predict(C.token, SCHEDULE[0].id, SCHEDULE[0].team1);
+    record('A prediction after 00:00 UTC on match day is refused', r.status === 409, `HTTP ${r.status} ${r.data?.error || ''}`);
     r = await pick(C.token, ['csk', 'mi', 'rr', 'lsg']);
     record('Two team swaps in one week are refused', r.status === 409, `HTTP ${r.status} ${r.data?.error || ''}`);
     r = await pick(C.token, ['csk', 'mi', 'pbks', 'lsg']);
@@ -433,6 +461,11 @@ async function register(name) {
       const many = await Promise.all(Array.from({ length: 8 }, () => call('GET', '/season/me', C.token)));
       const totals = many.map((x) => x.data?.points?.total);
       record('Scoring the season is idempotent (8 requests at once)', totals.every((t) => t === before), `total ${before}, then ${[...new Set(totals)].join(', ')}`);
+      const pr = await call('GET', '/season/predictions', C.token);
+      const st = (id) => pr.data?.matches?.find((m) => m.id === id)?.status;
+      record('[functional] Prediction points: +1 right, 0 wrong, no result scores nothing',
+        pr.data?.points?.total === 2 && st('test_q1') === 'correct' && st('test_el') === 'wrong' && st('test_q2') === 'no-result' && st('test_final') === 'correct',
+        `total ${pr.data?.points?.total}: Q1 ${st('test_q1')}, El ${st('test_el')}, Q2 ${st('test_q2')}, final ${st('test_final')}`);
       r = await pick(C.token, ['csk', 'mi', 'pbks', 'gt']);
       record('[functional] Picks close after the last match day', r.status === 409, `HTTP ${r.status} ${r.data?.error || ''}`);
     }
@@ -460,6 +493,16 @@ async function register(name) {
     record('The leaderboard shows display names only (no login names or ids)',
       r.status === 200 && !!carl && !text.includes(C.user.username) && !text.includes(C.user.id) && !r.data.entries.some((e) => 'id' in e || 'username' in e),
       `HTTP ${r.status} listed ${r.data?.listed}, Carl rank ${carl?.rank} with ${carl?.points}`);
+    if (pm('test_q1')) {
+      const byPred = await call('GET', '/season/leaderboard?by=predictions', B.token);
+      const c2 = byPred.data?.entries?.find((e) => e.name === `Carl ${tag}`);
+      record('[functional] Leaderboard shows season picks, predictions and both added up',
+        byPred.status === 200 && c2?.predictions === 2 && c2?.points === 2 && c2?.total === c2?.picks + 2,
+        `HTTP ${byPred.status} picks ${c2?.picks}, predictions ${c2?.predictions}, total ${c2?.total}`);
+    }
+    r = await call('GET', '/season/leaderboard?by=role', B.token);
+    record('Leaderboard refuses an unknown view', r.status === 400, `HTTP ${r.status}`);
+    r = await call('GET', '/season/leaderboard', B.token);
     record('[functional] Guests are not ranked', !text.includes(SG.user.username) && !r.data.entries.some((e) => e.name.startsWith('Guest')), `${r.data?.listed} listed`);
     r = await call('POST', '/season/profile', C.token, { showOnLeaderboard: false });
     const hidden = await call('GET', '/season/leaderboard', B.token);

@@ -11,9 +11,9 @@ Legend: `[x]` done · `[ ]` to do · `[~]` in progress
 | 2 | Play the computer + head-to-head fixes | Done |
 | 3 | Permanent database (Turso) | Done |
 | 4 | Glass redesign and polish for reviewers | Done |
-| 5 | Season picks, the global rank and scoring upgrades | Built, not pushed |
-| 6 | 2027 season prep | February |
-| 7 | Matchday predictions | |
+| 5 | Season picks, the global rank and scoring upgrades | Done |
+| 6 | 2027 season prep | Partly done; the rest when the fixtures are out (February) |
+| 7 | Matchday predictions | Built, not pushed |
 | 8 | Friend leagues and share cards | |
 | 9 | Player auction | After launch |
 
@@ -80,7 +80,7 @@ Earlier documents and commit `5420032` use older numbers: "Phase 5" there means 
 - [x] "Try as guest" instead of a shared demo account: each reviewer gets their own temporary account (random name, no password, 24 hours, 10 per hour per IP); expired guests leave their games the same way "Leave game" works. Guests are left out of the Phase 5 leaderboard
 - [x] Auction screen relies on live updates and checks in every 5 s instead of every second (4x fewer requests; a bid reached the other player in 26 ms, the next team appears within 1 s of the clock running out)
 
-## Phase 5: Season picks, the global rank and scoring upgrades  `[x]` (built 3 Dec 2026, not pushed yet)
+## Phase 5: Season picks, the global rank and scoring upgrades  `[x]` (`802ca18`, 3 Dec 2026)
 Part A, scoring upgrades for games (from the owner's list):
 - [x] Points by stage: league 2 / 1, playoffs 4 / 2, final 6 / 3 (win / no result each); stage from the feed's match name, or an admin
 - [x] Home team: +1 extra every time it wins, +3 once when it reaches the playoffs
@@ -97,15 +97,18 @@ Part B, season picks:
 - [x] Lesson from Phase 3: everything runs on the local database; a page load only scores matches that are new
 - [x] Harness checks: over budget, wrong squad size, too many swaps, picks after the last match day, leaderboard shows no login names or ids, scoring idempotent
 
-## Phase 6: 2027 season prep  `[ ]` (when the BCCI publishes fixtures, usually February)
-- [ ] Load the 2027 schedule into `iplData.js`
-- [ ] Add a `season` column to games, results and new tables
-- [ ] Check which CricAPI plan the live key is on, and the free quota against the expected traffic
+## Phase 6: 2027 season prep  `[~]` (the rest when the BCCI publishes fixtures, usually February)
+- [ ] Load the 2027 schedule into `iplData.js`, with ids that don't repeat 2026's (e.g. `2027-m01`); a unit test checks this
+- [x] Add a `season` column to games (4 Dec 2026): a game only sees and scores its own season's matches. Results, tosses and season tables are keyed by match id or already by season, so they need no column as long as match ids stay unique
+- [x] The live feed follows the newest IPL season once it starts within a week, instead of whichever series the search lists first (4 Dec 2026)
+- [ ] Check which CricAPI plan the live key is on, and the free quota against the expected traffic (owner)
+- [ ] Once 2027 matches are live: confirm the feed reports tosses, then set `TOSS_POINTS=true` on Render
 
-## Phase 7: Matchday predictions  `[ ]`
-- [ ] Predict the winner of each match before 00:00 UTC on match day; +1 correct, +2 for every 5 in a row
-- [ ] Points feed the same leaderboard (shown separately and combined)
-- [ ] Featured "today's match" card in the right panel (live status or "pick a winner")
+## Phase 7: Matchday predictions  `[x]` (built 4 Dec 2026, not pushed yet)
+- [x] Predict the winner of each match before 00:00 UTC on match day; +1 correct, +2 for every 5 in a row (a no result keeps the streak)
+- [x] Points feed the same leaderboard (Total, Squad or Predictions view)
+- [x] Featured "today's match" card on the Season page's Predictions tab (pick a winner, or your locked pick)
+- [x] Harness checks: picks after the lock, a team not in the match, extra fields, privacy, points from trusted results
 
 ## Phase 8: Friend leagues and share cards  `[ ]`
 - [ ] Create a league, join with a 6-character code; league table = global ranking filtered to members

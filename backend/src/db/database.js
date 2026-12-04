@@ -372,6 +372,12 @@ function init() {
     );
   `);
 
+  // Which IPL season a game belongs to ('2026'). A game only sees and scores that season's
+  // matches, so a game left running never picks up next season's fixtures. Every game before
+  // this column existed was a 2026 game.
+  addColumn('game_sessions', 'season', 'TEXT');
+  db.prepare("UPDATE game_sessions SET season = '2026' WHERE season IS NULL").run();
+
   // Season picks (services/seasonRules.js). A leaderboard name the player chooses, so login names
   // are never shown, and whether they want to be listed at all (off until they opt in).
   addColumn('users', 'display_name', 'TEXT');
@@ -415,6 +421,19 @@ function init() {
       FOREIGN KEY(user_id) REFERENCES users(id)
     );
     CREATE INDEX IF NOT EXISTS ix_season_match_points_user ON season_match_points(season, user_id);
+
+    -- Matchday predictions (services/predictionRules.js): one pick per player and match, open
+    -- until 00:00 UTC on match day. Points are worked out from these and the trusted results.
+    CREATE TABLE IF NOT EXISTS predictions (
+      user_id TEXT NOT NULL,
+      season TEXT NOT NULL,
+      match_id TEXT NOT NULL,
+      team_id TEXT NOT NULL,
+      saved_at INTEGER DEFAULT (strftime('%s','now')),
+      PRIMARY KEY (user_id, match_id),
+      FOREIGN KEY(user_id) REFERENCES users(id)
+    );
+    CREATE INDEX IF NOT EXISTS ix_predictions_season ON predictions(season, user_id);
   `);
 
   // Database-level guarantees so a duplicate write fails even if an application check is missed.
