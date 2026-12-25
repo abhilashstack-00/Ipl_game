@@ -1,4 +1,6 @@
-# Strategy Arena
+# IPL Strategy Arena
+
+[![Tests](https://github.com/abhilashstack-00/Ipl_game/actions/workflows/ci.yml/badge.svg)](https://github.com/abhilashstack-00/Ipl_game/actions/workflows/ci.yml)
 
 A two-player IPL strategy game. Two managers (you and another player found online, a friend, or the computer) auction the ten IPL teams with virtual credits, then score points all season from the real match results. No real money is involved.
 
@@ -184,7 +186,7 @@ Nothing built is committed. To build by hand (for example to test the production
 
 ## Testing
 
-`security-tests/attack.js` runs about 135 attack and functional checks against a local server and prints `SECURE` or `VULNERABLE` for each. Run it after any backend change. See [`security-tests/README.md`](security-tests/README.md) for the exact commands. It needs a throwaway database and test-only settings, so never run it against the live server.
+`security-tests/attack.js` runs 135 attack and functional checks against a local server and prints `SECURE` or `VULNERABLE` for each. Run it after any backend change. See [`security-tests/README.md`](security-tests/README.md) for the exact commands. It needs a throwaway database and test-only settings, so never run it against the live server.
 
 Unit tests use Node's built-in test runner and need no server:
 
@@ -226,7 +228,7 @@ The game has no real money, but it is still a two-player contest, so the server 
 - **Rate limits** slow down password guessing, mass sign-ups and mass guest accounts.
 - **Accounts the server creates itself can't be logged into.** Computer opponents have no password at all. Guests have no password and stop working after 24 hours.
 
-A script of 91 attack and functional checks ([`security-tests/attack.js`](security-tests/attack.js)) runs on every push to GitHub, and the site is only deployed if every check passes. The full audit, fixes and remaining assumptions are in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md).
+A script of 135 attack and functional checks ([`security-tests/attack.js`](security-tests/attack.js)) runs on every push to GitHub, and the site is only deployed if every check passes. The full audit, fixes and remaining assumptions are in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md).
 
 ---
 
